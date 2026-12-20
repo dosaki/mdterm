@@ -1,0 +1,96 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>mdterm spike</title>
+<link rel="stylesheet" href="/nm/@xterm/xterm/css/xterm.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #1e1f22; color: #ddd; font-family: system-ui, sans-serif; }
+  #bar { height: 28px; display: flex; align-items: center; gap: 12px; padding: 0 10px; font-size: 12px; background: #2b2d31; }
+  #bar button { font-size: 12px; }
+  #term { position: absolute; top: 28px; left: 0; right: 0; bottom: 0; padding: 4px; }
+  .md { box-sizing: border-box; height: 100%; overflow: auto; background: #1e1f22; color: #e6e6e6;
+        font: 13px/15px system-ui, sans-serif; padding: 2px 10px 2px 22px; position: relative; border-left: 2px solid #5865f2; }
+  .md.over { border-left-color: #f0b232; }
+  .md::before { content: "⏺"; position: absolute; left: 4px; top: 2px; color: #9aa; font-size: 11px; }
+  .md h1, .md h2, .md h3 { margin: .3em 0 .2em; line-height: 1.2; }
+  .md h1 { font-size: 1.5em; } .md h2 { font-size: 1.3em; } .md h3 { font-size: 1.1em; }
+  .md p { margin: 0 0 15px; } .md p:last-child { margin-bottom: 0; }
+  .md ul, .md ol { margin: .2em 0; padding-left: 1.4em; }
+  .md code { font: 12.5px ui-monospace, Menlo, monospace; background: #2b2d31; padding: 0 3px; border-radius: 3px; }
+  .md pre { background: #2b2d31; padding: 6px 8px; border-radius: 4px; overflow: auto; }
+  .md pre code { padding: 0; }
+  .md table { border-collapse: collapse; margin: .3em 0; }
+  .md th, .md td { border: 1px solid #444; padding: 0 8px; line-height: 14px; text-align: left; }
+  .md img { max-width: 100%; max-height: 320px; display: block; margin: .3em 0; }
+  .md a { color: #7aa2f7; }
+  body.raw .md { display: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <strong>mdterm spike</strong>
+  <button id="toggle">Show Claude's own text</button>
+  <span id="status"></span>
+</div>
+<div id="term"></div>
+<script src="/nm/@xterm/xterm/lib/xterm.js"></script>
+<script src="/nm/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="/nm/marked/lib/marked.umd.js"></script>
+<script src="/nm/dompurify/dist/purify.min.js"></script>
+<script src="/swap.js"></script>
+<script>
+  const term = new Terminal({ allowProposedApi: true, fontFamily: "Menlo, monospace", fontSize: 13, scrollback: 5000,
+    theme: { background: "#1e1f22" } });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById("term"));
+  const params = new URLSearchParams(location.search);
+  const replay = params.get("replay");
+  let ws = null;
+  const logUp = (msg) => { console.log("[spike]", msg); if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "log", msg })); };
+  const swap = Swap.attach(term, { log: logUp, status: (s) => (document.getElementById("status").textContent = s) });
+  document.getElementById("toggle").onclick = (e) => {
+    const raw = document.body.classList.toggle("raw");
+    e.target.textContent = raw ? "Show rendered replies" : "Show Claude's own text";
+  };
+
+  // Test helpers, for driving the page from outside.
+  window.wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  window.dump = () => { const b = term.buffer.active; const s = []; for (let i = 0; i < b.length; i++) s.push(i + ": " + b.getLine(i).translateToString(true)); return s.filter((l) => !/^\d+: \s*$/.test(l)).join("\n"); };
+  window.send = (d) => ws.send(JSON.stringify({ type: "in", d }));
+  window.statusText = () => document.getElementById("status").textContent;
+  if (replay) {
+    // Replays a recording: the bytes Claude printed and the replies, at their own pace (or ?speed=N).
+    const speed = Number(params.get("speed") || 0);
+    fetch("/" + replay).then((r) => r.text()).then(async (txt) => {
+      const evs = txt.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+      let t0 = 0;
+      for (const ev of evs) {
+        if (speed && ev.t > t0) await new Promise((r) => setTimeout(r, (ev.t - t0) / speed));
+        t0 = ev.t;
+        if (ev.type === "out") await new Promise((r) => term.write(ev.d, r));
+        else if (ev.type === "resize") term.resize(ev.cols, ev.rows);
+        else if (ev.type === "reply") swap.addReply(ev);
+      }
+      swap.scan();
+      window.replayDone = true;
+      logUp("replay done");
+    });
+  } else {
+    fit.fit();
+    ws = new WebSocket(`ws://${location.host}/`);
+    ws.onopen = () => { ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows })); };
+    ws.onmessage = (m) => {
+      const o = JSON.parse(m.data);
+      if (o.type === "out") term.write(o.d);
+      else if (o.type === "reply") swap.addReply(o);
+    };
+    term.onData((d) => ws.send(JSON.stringify({ type: "in", d })));
+    term.onResize(({ cols, rows }) => ws.readyState === 1 && ws.send(JSON.stringify({ type: "resize", cols, rows })));
+    addEventListener("resize", () => fit.fit());
+    term.focus();
+  }
+</script>
+</body>
+</html>
