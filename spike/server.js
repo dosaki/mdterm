@@ -21,6 +21,8 @@ const record = (o) => rec.write(JSON.stringify({ t: Date.now() - START, ...o }) 
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 
 const server = http.createServer((req, res) => {
+  // Only this machine's own page: a site reaching us through DNS rebinding sends its own Host.
+  if (req.headers.host !== `127.0.0.1:${PORT}` && req.headers.host !== `localhost:${PORT}`) return res.writeHead(403).end();
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/img") {
     const p = url.searchParams.get("path") || "";
