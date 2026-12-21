@@ -10,7 +10,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use portable_pty::CommandBuilder;
 use tauri::ipc::Channel;
-use tauri::{Emitter, State};
+use tauri::State;
 
 use tabs::{Tab, TabFrame};
 
@@ -99,6 +99,7 @@ pub fn run() {
     let builder = builder
         .menu(|app| menu(app))
         .on_menu_event(|app, event| {
+            use tauri::Emitter;
             let _ = app.emit("menu", event.id().0.clone());
         });
     builder
