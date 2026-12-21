@@ -3,7 +3,7 @@
 import "@xterm/xterm/css/xterm.css";
 import "../../src/styles.css";
 import { Terminal } from "@xterm/xterm";
-import { attach, type Reply } from "../../src/index";
+import { attach, renderMarkdown, type Reply } from "../../src/index";
 import { assign, linesOf } from "../../src/match";
 import { wanted } from "../../src/normalise";
 import recording from "../fixtures/default-mode-tools.jsonl?raw";
@@ -59,6 +59,8 @@ declare global {
       /** The rows of the reply `id`, found by the matcher itself rather than read from the overlay. */
       hit(id: string): { start: number; end: number } | undefined;
       rowH(): number;
+      /** Renders `text` into the page, as a cover would, with every local image shown as its alt text. */
+      render(text: string): void;
     };
   }
 }
@@ -74,5 +76,6 @@ window.t = {
       replies.map((r) => ({ id: r.id, w: wanted(r.text) })),
     ).get(id),
   rowH: () => term.element!.querySelector<HTMLElement>(".xterm-screen")!.clientHeight / term.rows,
+  render: (text) => document.body.append(renderMarkdown(text, { id: "probe", text, cwd: "/", agent: "claude" }, () => null)),
 };
 void replay().then(() => (window.t.ready = true));

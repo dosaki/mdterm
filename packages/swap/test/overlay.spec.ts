@@ -125,3 +125,26 @@ test("covers vanish when the screen is cleared", async ({ page }) => {
   await page.waitForTimeout(200);
   expect(await page.evaluate(() => window.t.blocks().length)).toBe(0);
 });
+
+test("a reply's raw HTML starts no web request", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).hostname === "e.x") asked.push(r.url());
+  });
+  await page.route("https://e.x/**", (route) => route.fulfill({ status: 204 }));
+  await load(page);
+  await page.evaluate(() =>
+    window.t.render(
+      [
+        '<img src="https://e.x/img.png" srcset="https://e.x/img2.png 2x">',
+        '<picture><source srcset="https://e.x/source.png"><img src="https://e.x/picture.png"></picture>',
+        '<video poster="https://e.x/poster.png" src="https://e.x/video.mp4"></video>',
+        '<p style="background:url(https://e.x/style.png)">styled</p>',
+        "![w](https://e.x/markdown.png)",
+      ].join("\n\n"),
+    ),
+  );
+  await page.waitForTimeout(500);
+  expect(asked).toEqual([]);
+  await expect(page.locator("body > .swap-md .swap-load-img")).toHaveCount(3);
+});

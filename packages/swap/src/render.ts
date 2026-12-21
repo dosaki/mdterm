@@ -16,11 +16,47 @@ const marked = new Marked({
   },
 });
 
+// On top of DOMPurify's defaults: nothing that fetches from the web by
+// itself (a reply's own HTML included), and nothing that reaches outside
+// the block (page styles, fixed positions, forms that navigate away).
+const FORBID_TAGS = [
+  "picture", "source", "video", "audio", "track", "input", "object", "embed", "iframe", "svg", "math",
+  "style", "form", "button", "textarea", "select", "link", "meta", "base",
+];
+const FORBID_ATTR = ["srcset", "style", "poster", "background"];
+
+let purify: ReturnType<typeof DOMPurify> | undefined;
+
+/** A DOMPurify of our own (its hook must not touch the app's), made on first use, when there is a window. */
+function sanitizer(): ReturnType<typeof DOMPurify> {
+  if (purify) return purify;
+  purify = DOMPurify(window);
+  // DOMPurify works in an inert document; an image must reach the live one
+  // without a `src`, or it starts loading before it can be checked.
+  purify.addHook("afterSanitizeAttributes", (node) => {
+    if (node.nodeName !== "IMG") return;
+    const src = node.getAttribute("src");
+    if (src === null) return;
+    if (!node.hasAttribute("data-swap-src")) node.setAttribute("data-swap-src", src);
+    node.removeAttribute("src");
+  });
+  return purify;
+}
+
+/** Where an image's `src` points: a local file (the app loads it), the web (on a click), or anything else (never). */
+function sourceOf(src: string): "local" | "web" | "other" {
+  if (src.startsWith("//")) return "web";
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(src)?.[1].toLowerCase();
+  if (scheme === undefined) return src === "" ? "other" : "local";
+  if (scheme === "file") return "local";
+  return scheme === "http" || scheme === "https" ? "web" : "other";
+}
+
 /** The reply's Markdown as a sanitised element, ready to lay over its rows. */
 export function renderMarkdown(text: string, reply: Reply, imageUrl: SwapOptions["imageUrl"]): HTMLElement {
   const box = document.createElement("div");
   box.className = "swap-md";
-  box.innerHTML = DOMPurify.sanitize(marked.parse(text) as string);
+  box.innerHTML = sanitizer().sanitize(marked.parse(text) as string, { FORBID_TAGS, FORBID_ATTR });
 
   for (const code of box.querySelectorAll<HTMLElement>("pre > code")) {
     const lang = /\blanguage-(\S+)/.exec(code.className)?.[1];
@@ -36,19 +72,21 @@ export function renderMarkdown(text: string, reply: Reply, imageUrl: SwapOptions
   }
 
   for (const img of box.querySelectorAll("img")) {
-    const src = img.getAttribute("data-swap-src") ?? img.getAttribute("src") ?? "";
+    const src = img.getAttribute("data-swap-src") ?? "";
     const alt = img.getAttribute("alt") ?? "";
-    if (/^https:\/\//i.test(src)) {
+    const source = sourceOf(src);
+    if (source === "web") {
       const load = document.createElement("button");
       load.className = "swap-load-img";
       load.type = "button";
       load.textContent = "Load image";
       load.title = alt ? `${alt} (${src})` : src;
-      load.addEventListener("click", () => load.replaceWith(image(src, alt)));
+      const url = src.startsWith("//") ? `https:${src}` : src;
+      load.addEventListener("click", () => load.replaceWith(image(url, alt)));
       img.replaceWith(load);
       continue;
     }
-    const url = imageUrl(src, reply);
+    const url = source === "local" ? imageUrl(src, reply) : null;
     if (url === null) {
       const span = document.createElement("span");
       span.className = "swap-alt";

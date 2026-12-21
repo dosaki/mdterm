@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import type { Reply } from "../src/index";
+import type { Reply, SwapOptions } from "../src/index";
 import { renderMarkdown } from "../src/render";
 
 const reply: Reply = { id: "r1:0", text: "", cwd: "/work", agent: "claude" };
@@ -43,6 +43,66 @@ describe("renderMarkdown", () => {
     expect(el.querySelector("pre code .hljs-keyword")).not.toBeNull();
   });
 
+  it("raw web images wait for a click too", () => {
+    const imageUrl = vi.fn(() => "nope");
+    const el = renderMarkdown('<img src="https://e.x/p.png" srcset="https://e.x/2.png 2x">', reply, imageUrl);
+    expect(imageUrl).not.toHaveBeenCalled();
+    expect(el.querySelector("button.swap-load-img")).not.toBeNull();
+    expect(liveUrls(el)).toEqual([]);
+  });
+
+  it("nothing else loads from the web", () => {
+    const el = renderMarkdown(
+      [
+        '<picture><source srcset="https://e.x/s.png"><img src="https://e.x/p.png"></picture>',
+        '<video poster="https://e.x/v.png" src="https://e.x/v.mp4"></video>',
+        '<audio src="https://e.x/a.mp3"></audio>',
+        '<input type="image" src="https://e.x/i.png">',
+        '<table background="https://e.x/t.png"><tr><td>t</td></tr></table>',
+        '<p style="background:url(https://e.x/b.png)">styled</p>',
+      ].join("\n\n"),
+      reply,
+      () => null,
+    );
+    expect(liveUrls(el)).toEqual([]);
+    expect(el.querySelector("[style]")).toBeNull();
+    expect(el.querySelector("picture, source, video, audio, input")).toBeNull();
+  });
+
+  it("reply HTML stays inside its block", () => {
+    const el = renderMarkdown(
+      '<style>body{display:none}</style>\n\n<form action="https://e.x/f"><button>go</button><textarea></textarea><select></select></form>\n\n<div style="position:fixed;inset:0">over</div>',
+      reply,
+      () => null,
+    );
+    expect(el.querySelector("style, form, button, textarea, select, [style]")).toBeNull();
+  });
+
+  it("http and protocol-relative images wait for a click", () => {
+    for (const src of ["http://e.x/p.png", "//e.x/p.png"]) {
+      const imageUrl = vi.fn(() => "nope");
+      const el = renderMarkdown(`![a](${src})`, reply, imageUrl);
+      expect(imageUrl, src).not.toHaveBeenCalled();
+      expect(el.querySelector("img"), src).toBeNull();
+      el.querySelector<HTMLButtonElement>("button.swap-load-img")!.click();
+      expect(el.querySelector("img")?.getAttribute("src"), src).toMatch(/^https?:\/\/e\.x\/p\.png$/);
+    }
+  });
+
+  it("other schemes keep the alt text", () => {
+    const imageUrl = vi.fn(() => "nope");
+    const el = renderMarkdown("![a](data:image/png;base64,AAAA)", reply, imageUrl);
+    expect(imageUrl).not.toHaveBeenCalled();
+    expect(el.querySelector("img, button")).toBeNull();
+    expect(el.querySelector(".swap-alt")?.textContent).toBe("a");
+  });
+
+  it("file URLs and absolute paths go to the app", () => {
+    const imageUrl = vi.fn<SwapOptions["imageUrl"]>(() => "mdimg://x");
+    renderMarkdown("![a](file:///tmp/a.png) ![b](/tmp/b.png)", reply, imageUrl);
+    expect(imageUrl.mock.calls.map((c) => c[0])).toEqual(["file:///tmp/a.png", "/tmp/b.png"]);
+  });
+
   it("opens links in the browser", () => {
     const el = renderMarkdown("[docs](https://e.x/docs)", reply, () => null);
     const a = el.querySelector("a")!;
@@ -50,3 +110,15 @@ describe("renderMarkdown", () => {
     expect(a.getAttribute("rel")).toBe("noopener");
   });
 });
+
+/** Every attribute in `el` that would fetch from the web, as `tag attr=value`. */
+function liveUrls(el: HTMLElement): string[] {
+  const found: string[] = [];
+  for (const node of [el, ...el.querySelectorAll("*")]) {
+    for (const attr of ["src", "srcset", "poster", "background"]) {
+      const v = node.getAttribute(attr);
+      if (v !== null && (attr !== "src" || /^(https?:)?\/\//i.test(v))) found.push(`${node.tagName} ${attr}=${v}`);
+    }
+  }
+  return found;
+}
