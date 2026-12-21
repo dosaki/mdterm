@@ -64,6 +64,22 @@ body {
   font-size: 10px;
   opacity: 0.7;
 }
+.tab-update {
+  all: unset;
+  box-sizing: border-box;
+  margin: 4px 8px 4px auto;
+  padding: 2px 10px;
+  border-radius: 4px;
+  background: var(--tab-active);
+  white-space: nowrap;
+  cursor: default;
+}
+.tab-update[hidden] {
+  display: none;
+}
+.tab-update:disabled {
+  opacity: 0.5;
+}
 .tab-panes {
   flex: 1;
   min-height: 0;

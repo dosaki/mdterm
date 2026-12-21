@@ -8,7 +8,7 @@ on:
   workflow_call:
     inputs:
       sign:
-        description: Sign the macOS apps when the APPLE_* secrets are set (releases only).
+        description: Sign the macOS apps when the APPLE_* secrets are set, and sign the updates when the TAURI_* secrets are (releases only).
         type: boolean
         default: false
       test:
@@ -25,6 +25,12 @@ on:
       APPLE_CERTIFICATE_PASSWORD:
         required: false
       APPLE_SIGNING_IDENTITY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      TAURI_UPDATER_PUBKEY:
         required: false
 
 permissions:
@@ -70,18 +76,46 @@ jobs:
       - name: Overlay checks
         if: inputs.test
         run: pnpm --filter @mdterm/swap test:e2e
+      # With all three TAURI_* secrets set, a release writes the updater's
+      # signatures (UPDATER=true) and the committed placeholder key becomes
+      # the real public key. Without them it builds unsigned and the release
+      # has no latest.json, so installed apps are not offered an update.
+      - name: Updater signing (releases with the secrets set)
+        if: inputs.sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$TAURI_UPDATER_PUBKEY" ]; then
+            echo "no updater secrets; building without update signatures"
+            exit 0
+          fi
+          sed -i.bak "s|UPDATER_PUBLIC_KEY_PLACEHOLDER|$TAURI_UPDATER_PUBKEY|" src-tauri/tauri.conf.json
+          rm -f src-tauri/tauri.conf.json.bak
+          echo "UPDATER=true" >> "$GITHUB_ENV"
       - name: Build the debug binary
         if: inputs.debug
         run: pnpm tauri build --debug --no-bundle
       - name: Build the bundles
         if: ${{ !inputs.debug }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
-          pnpm tauri build --bundles deb,appimage
+          if [ "${UPDATER:-}" = "true" ]; then
+            pnpm tauri build --bundles deb,appimage --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            pnpm tauri build --bundles deb,appimage
+          fi
           mkdir -p release
           cp target/release/bundle/deb/*.deb "release/mdterm_${version}_amd64.deb"
           cp target/release/bundle/appimage/*.AppImage "release/mdterm_${version}_amd64.AppImage"
+          if [ "${UPDATER:-}" = "true" ]; then
+            cp target/release/bundle/appimage/*.AppImage.sig "release/mdterm_${version}_amd64.AppImage.sig"
+          fi
           ls -la release
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.debug }}
@@ -167,12 +201,39 @@ jobs:
           echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY" >> "$GITHUB_ENV"
           echo "signing as $APPLE_SIGNING_IDENTITY"
 
+      # With all three TAURI_* secrets set, a release writes the updater's
+      # signatures (UPDATER=true) and the committed placeholder key becomes
+      # the real public key. Without them it builds unsigned and the release
+      # has no latest.json, so installed apps are not offered an update.
+      - name: Updater signing (releases with the secrets set)
+        if: inputs.sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$TAURI_UPDATER_PUBKEY" ]; then
+            echo "no updater secrets; building without update signatures"
+            exit 0
+          fi
+          sed -i.bak "s|UPDATER_PUBLIC_KEY_PLACEHOLDER|$TAURI_UPDATER_PUBKEY|" src-tauri/tauri.conf.json
+          rm -f src-tauri/tauri.conf.json.bak
+          echo "UPDATER=true" >> "$GITHUB_ENV"
       - name: Build the debug binary
         if: inputs.debug
         run: pnpm tauri build --debug --no-bundle --target ${{ matrix.target }}
       - name: Build
         if: ${{ !inputs.debug }}
-        run: pnpm tauri build --target ${{ matrix.target }} --bundles app,dmg
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          if [ "${UPDATER:-}" = "true" ]; then
+            pnpm tauri build --target ${{ matrix.target }} --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            pnpm tauri build --target ${{ matrix.target }} --bundles app,dmg
+          fi
       - name: Package
         if: ${{ !inputs.debug }}
         run: |
@@ -180,7 +241,14 @@ jobs:
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           bundle="target/${{ matrix.target }}/release/bundle"
           mkdir -p release
-          tar -C "$bundle/macos" -czf "release/mdterm_${version}_${{ matrix.arch }}.app.tar.gz" mdterm.app
+          # With update signatures the release ships Tauri's own tarball,
+          # since the signature covers those exact bytes.
+          if [ -f "$bundle/macos/mdterm.app.tar.gz.sig" ]; then
+            cp "$bundle/macos/mdterm.app.tar.gz" "release/mdterm_${version}_${{ matrix.arch }}.app.tar.gz"
+            cp "$bundle/macos/mdterm.app.tar.gz.sig" "release/mdterm_${version}_${{ matrix.arch }}.app.tar.gz.sig"
+          else
+            tar -C "$bundle/macos" -czf "release/mdterm_${version}_${{ matrix.arch }}.app.tar.gz" mdterm.app
+          fi
           cp "$bundle"/dmg/*.dmg "release/mdterm_${version}_${{ matrix.arch }}.dmg"
           ls -la release
       - uses: actions/upload-artifact@v4

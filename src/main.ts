@@ -19,3 +19,4 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
 
 const tabs = new Tabs(document.getElementById("app")!);
 tabs.open();
+tabs.watchUpdates();

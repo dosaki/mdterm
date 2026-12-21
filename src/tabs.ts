@@ -1,7 +1,10 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppAction } from "./keys";
+import { updateCheck, updateInstall } from "./backend";
 import { Tab } from "./tab";
+
+const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 
 type Entry = { tab: Tab; button: HTMLButtonElement; label: HTMLSpanElement; badge: HTMLSpanElement };
 
@@ -13,6 +16,7 @@ export class Tabs {
   private strip = document.createElement("div");
   private panes = document.createElement("div");
   private count = 0;
+  private update = document.createElement("button");
 
   constructor(root: HTMLElement) {
     this.bar.className = "tab-bar";
@@ -23,11 +27,35 @@ export class Tabs {
     add.textContent = "+";
     add.title = "New tab";
     add.addEventListener("click", () => this.open());
-    this.bar.append(this.strip, add);
+    this.update.className = "tab-update";
+    this.update.hidden = true;
+    this.update.addEventListener("click", () => this.install());
+    this.bar.append(this.strip, add, this.update);
     root.append(this.bar, this.panes);
     void listen<string>("menu", (e) => {
       if (e.payload === "copy") this.current?.tab.copy();
       else if (e.payload === "paste") this.current?.tab.paste();
+    });
+  }
+
+  /** Checks for a newer version now and every 6 hours; a failure shows nothing. */
+  watchUpdates(): void {
+    const check = async () => {
+      const version = await updateCheck();
+      if (version) {
+        this.update.textContent = `Update to v${version}`;
+        this.update.hidden = false;
+      }
+    };
+    void check();
+    setInterval(() => void check(), CHECK_EVERY_MS);
+  }
+
+  /** Installs the update and restarts; if that fails the button stays. */
+  private install(): void {
+    this.update.disabled = true;
+    updateInstall().catch(() => {
+      this.update.disabled = false;
     });
   }
 

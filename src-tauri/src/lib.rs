@@ -6,6 +6,7 @@ mod procinfo;
 mod settings;
 mod tabs;
 mod transcript;
+mod updater;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -147,7 +148,8 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> 
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
     #[cfg(target_os = "macos")]
     let builder = builder
         .menu(|app| menu(app))
@@ -161,6 +163,7 @@ pub fn run() {
         });
     builder
         .manage(Tabs::default())
+        .manage(updater::Pending::default())
         .setup(|app| {
             use tauri::Manager;
             // A failure leaves tabs plain (Claude not forced into default mode).
@@ -192,7 +195,9 @@ pub fn run() {
             tab_resize,
             tab_close,
             settings::settings_get,
-            settings::settings_set
+            settings::settings_set,
+            updater::update_check,
+            updater::update_install
         ])
         .run(tauri::generate_context!())
         .expect("error while running mdterm");

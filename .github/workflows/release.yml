@@ -80,6 +80,14 @@ jobs:
           ls -la dist
           # The top section of RELEASE_NOTES.md, without its `# <version>` line.
           awk 'NR > 1 && /^# / { exit } NR > 1 { print }' RELEASE_NOTES.md > notes.md
+          # The updater's feed, only when this release was signed for it
+          # (every platform's .sig is there); an unsigned release has none.
+          if ls dist/*.sig >/dev/null 2>&1; then
+            sh scripts/updater-manifest.sh "$VERSION" dist > latest.json
+            mv latest.json dist/latest.json
+          else
+            echo "no update signatures; no latest.json"
+          fi
           gh release create "v${VERSION}" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
