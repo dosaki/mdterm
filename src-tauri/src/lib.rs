@@ -1,6 +1,7 @@
 mod agent;
 mod env;
 mod images;
+mod integration;
 mod procinfo;
 mod settings;
 mod tabs;
@@ -32,7 +33,9 @@ impl Tabs {
 
 #[tauri::command]
 fn tab_open(
+    app: tauri::AppHandle,
     tabs: State<Tabs>,
+    integration: State<Option<integration::Integration>>,
     cwd: Option<String>,
     rows: u16,
     cols: u16,
@@ -40,11 +43,17 @@ fn tab_open(
 ) -> Result<u32, String> {
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-    let mut cmd = CommandBuilder::new(shell);
+    let mut cmd = CommandBuilder::new(&shell);
     cmd.arg("-l");
     cmd.cwd(cwd.filter(|c| std::path::Path::new(c).is_dir()).unwrap_or(home));
     cmd.env_clear();
-    for (k, v) in env::shell_env(std::env::vars().collect(), &[]) {
+    let inherited: Vec<(String, String)> = std::env::vars().collect();
+    let render = settings::load(&app).render_claude;
+    let extra = match integration.inner() {
+        Some(i) => integration::extra_env(i, std::path::Path::new(&shell), render, &inherited),
+        None => Vec::new(),
+    };
+    for (k, v) in env::shell_env(inherited, &extra) {
         cmd.env(k, v);
     }
     let tab = tabs::spawn(cmd, rows, cols, move |f| {
@@ -108,6 +117,20 @@ pub fn run() {
         });
     builder
         .manage(Tabs::default())
+        .setup(|app| {
+            use tauri::Manager;
+            // A failure leaves tabs plain (Claude not forced into default mode).
+            let installed = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| e.to_string())
+                .and_then(|d| integration::install(&d).map_err(|e| e.to_string()));
+            if let Err(e) = &installed {
+                eprintln!("mdterm: shell integration not installed: {e}");
+            }
+            app.manage(installed.ok());
+            Ok(())
+        })
         .manage(Mutex::new(images::Allowed::default()))
         .register_asynchronous_uri_scheme_protocol("mdimg", |ctx, request, responder| {
             use tauri::Manager;
