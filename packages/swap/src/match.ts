@@ -1,4 +1,4 @@
-import { alnum, type Wanted } from "./normalise";
+import { KEY_LEN, TAIL_LEN, alnum, type Wanted } from "./normalise";
 
 /** A terminal buffer's rows, as the matcher reads them. */
 export interface Lines {
@@ -19,7 +19,13 @@ export const START = /^\s{0,2}[⏺●]\s?/;
 /** How much shorter than the reply the screen's text may be. */
 const SCREEN_SHORTFALL = 40;
 
-/** Every place the reply's whole text is on screen, top to bottom. */
+/**
+ * Every block on screen that could be the reply, top to bottom: a start row
+ * and the indented (or wrapped) rows under it, up to the next row at the
+ * left edge, whose letters and digits begin with the reply's key
+ * and reach its tail, within a window around the reply's length. A short
+ * reply must match exactly.
+ */
 export function findHits(lines: Lines, w: Wanted, from = 0): Hit[] {
   const rows = cached(lines);
   return hitsAt(rows, w, startRows(rows, from));
@@ -27,8 +33,8 @@ export function findHits(lines: Lines, w: Wanted, from = 0): Hit[] {
 
 /**
  * Gives each reply its rows. `replies` comes oldest first; from the newest
- * back, each reply takes its last hit whose start row no newer reply has
- * claimed. A reply with no free hit is left out.
+ * back, each reply takes its last hit whose rows meet no row a newer reply
+ * has claimed. A reply with no free hit is left out.
  */
 export function assign(
   lines: Lines,
@@ -37,14 +43,15 @@ export function assign(
 ): Map<string, Hit> {
   const rows = cached(lines);
   const starts = startRows(rows, from);
-  const claimed = new Set<number>();
+  const claimed: Hit[] = [];
   const out = new Map<string, Hit>();
   for (let r = replies.length - 1; r >= 0; r--) {
     const hits = hitsAt(rows, replies[r].w, starts);
     for (let h = hits.length - 1; h >= 0; h--) {
-      if (claimed.has(hits[h].start)) continue;
-      claimed.add(hits[h].start);
-      out.set(replies[r].id, hits[h]);
+      const hit = hits[h];
+      if (claimed.some((c) => hit.start <= c.end && c.start <= hit.end)) continue;
+      claimed.push(hit);
+      out.set(replies[r].id, hit);
       break;
     }
   }
@@ -65,10 +72,28 @@ export function linesOf(buffer: BufferLike): Lines {
   };
 }
 
+/**
+ * The rows where a reply or tool call may begin: START rows at column 0, and
+ * indented START rows that don't follow a block's content. An indented
+ * `  ⏺ Done.` under other indented rows (in a code block, say) is content.
+ */
 function startRows(lines: Lines, from: number): number[] {
   const rows: number[] = [];
-  for (let i = Math.max(0, from); i < lines.length; i++) if (START.test(lines.text(i))) rows.push(i);
+  for (let i = Math.max(0, from); i < lines.length; i++) {
+    const t = lines.text(i);
+    if (START.test(t) && (/^[⏺●]/.test(t) || !followsBlock(lines, i))) rows.push(i);
+  }
   return rows;
+}
+
+/** Whether the nearest non-blank row above `i` is part of a block: indented, wrapped or a START row. */
+function followsBlock(lines: Lines, i: number): boolean {
+  for (let p = i - 1; p >= 0; p--) {
+    const t = lines.text(p);
+    if (t.trim() === "") continue;
+    return t.startsWith("  ") || lines.wrapped(p) || START.test(t);
+  }
+  return false;
 }
 
 function hitsAt(lines: Rows, w: Wanted, starts: number[]): Hit[] {
@@ -84,19 +109,23 @@ function hitsAt(lines: Rows, w: Wanted, starts: number[]): Hit[] {
 /**
  * Reads down from a start row, gathering the rows' letters and digits, and
  * ends on the row where the reply's tail is reached (and any border rows
- * right after it). The reply's block may
- * not end before its text does: a row at the left edge (not one the terminal
- * wrapped) ends the block.
+ * right after it). The reply's block may not end before its text does: a
+ * row at the left edge (not one the terminal wrapped) ends the block.
  */
 function hitAt(lines: Rows, w: Wanted, i: number): Hit | undefined {
+  // A short reply has no room for the screen to differ ("Done." must not
+  // cover "Done with the first step."), so its text must match exactly.
+  const short = w.full.length <= KEY_LEN + TAIL_LEN;
   let acc = lines.alnum(i); // START's prefix has no letters or digits
   let j = i;
   for (;;) {
     const keyed = acc.length >= w.key.length ? acc.startsWith(w.key) : w.key.startsWith(acc);
     if (!keyed) return undefined;
-    if (acc.length >= w.key.length && acc.endsWith(w.tail) && acc.length + SCREEN_SHORTFALL >= w.full.length) {
-      return { start: i, end: bordersAfter(lines, j) };
-    }
+    const done = short
+      ? acc === w.full
+      : acc.length >= w.key.length && acc.endsWith(w.tail) && acc.length + SCREEN_SHORTFALL >= w.full.length;
+    if (done) return { start: i, end: bordersAfter(lines, j) };
+    if (short && acc.length >= w.full.length) return undefined;
     if (++j >= lines.length) return undefined;
     const t = lines.text(j);
     if (t.trim() === "") continue;

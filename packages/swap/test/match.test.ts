@@ -17,8 +17,8 @@ function hitOf(hits: Map<string, { start: number; end: number }>, prefix: string
   return undefined;
 }
 
-function synthetic(rows: string[]): Lines {
-  return { length: rows.length, text: (i) => rows[i] ?? "", wrapped: () => false };
+function synthetic(rows: string[], wrapped: number[] = []): Lines {
+  return { length: rows.length, text: (i) => rows[i] ?? "", wrapped: (i) => wrapped.includes(i) };
 }
 
 describe("default mode", () => {
@@ -112,6 +112,48 @@ describe("which rows a reply gets", () => {
     ]);
     const w = wanted("Two fruits:\n\n| | |\n|-|-|\n| Apple | Red |\n| Lime | Green |");
     expect(assign(lines, [{ id: "r", w }]).get("r")).toEqual({ start: 0, end: 4 });
+  });
+
+  it("a ⏺ row inside a newer reply's block is never given to an older reply", () => {
+    const lines = synthetic([
+      "⏺ Done.",
+      "",
+      "⏺ Run this to finish:",
+      "  echo start",
+      "  ⏺ Done.",
+      "  echo end",
+      "  That prints both lines.",
+    ]);
+    const r = "Run this to finish:\n\n```\necho start\n⏺ Done.\necho end\n```\n\nThat prints both lines.";
+    const hits = assign(lines, [
+      { id: "a", w: wanted("Done.") },
+      { id: "r", w: wanted(r) },
+    ]);
+    expect(hits.get("r")).toEqual({ start: 2, end: 6 });
+    expect(hits.get("a")).toEqual({ start: 0, end: 0 });
+  });
+
+  it("an indented ⏺ row inside a block's content is not a start", () => {
+    const inBlock = ["⏺ Run this to finish:", "  echo start", "  ⏺ Done.", "  echo end"];
+    expect(findHits(synthetic(inBlock), wanted("Done."))).toEqual([]);
+    expect(findHits(synthetic(["⏺ Done.", "", ...inBlock]), wanted("Done."))).toEqual([{ start: 0, end: 0 }]);
+  });
+
+  it("an older reply never takes rows inside a newer reply's hit", () => {
+    // Row 1 is the wrapped rest of row 0, and starts with ⏺ at column 0.
+    const lines = synthetic(["⏺ Say ok and then print a dot, like so:", "⏺ ok."], [1]);
+    const hits = assign(lines, [
+      { id: "a", w: wanted("ok.") },
+      { id: "r", w: wanted("Say ok and then print a dot, like so: ⏺ ok.") },
+    ]);
+    expect(hits.get("r")).toEqual({ start: 0, end: 1 });
+    expect(hits.has("a")).toBe(false);
+  });
+
+  it("a short reply matches only its own text exactly", () => {
+    const longer = synthetic(["⏺ Done with the first step.", "  The second step is done."]);
+    expect(findHits(longer, wanted("Done."))).toEqual([]);
+    expect(findHits(synthetic(["⏺ Done."]), wanted("Done."))).toEqual([{ start: 0, end: 0 }]);
   });
 
   it("the last copy wins", () => {
