@@ -82,6 +82,9 @@ fn parse_time(s: &str) -> Option<SystemTime> {
 
 /// The text blocks of one assistant entry, as replies with id `uuid:index`.
 pub fn parse_line(line: &str, since: Option<SystemTime>) -> Vec<Reply> {
+    if !line.contains("\"assistant\"") {
+        return vec![]; // most lines are user entries and tool results: skip the JSON parse
+    }
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return vec![] };
     if v["type"] != "assistant" {
         return vec![];
@@ -130,11 +133,12 @@ impl Reader {
     }
 
     /// Replies appended to `file` since the last call; a line without "\n" waits.
+    /// A file not seen before is read from its last 4 MB only (as `history` does).
     pub fn read_new(&mut self, file: &Path, since: Option<SystemTime>) -> Vec<Reply> {
-        let from = self.offsets.get(file).copied().unwrap_or(0);
         let Ok(mut f) = File::open(file) else { return vec![] };
         let Ok(len) = f.metadata().map(|m| m.len()) else { return vec![] };
-        let from = if len < from { 0 } else { from }; // truncated or replaced
+        let known = self.offsets.get(file).copied().filter(|&o| o <= len); // else truncated or replaced
+        let from = known.unwrap_or_else(|| len.saturating_sub(HISTORY_TAIL));
         if len == from || f.seek(SeekFrom::Start(from)).is_err() {
             return vec![];
         }
@@ -144,7 +148,11 @@ impl Reader {
         }
         let Some(end) = buf.iter().rposition(|&b| b == b'\n') else { return vec![] };
         self.offsets.insert(file.to_path_buf(), from + end as u64 + 1);
-        let found = lines(&buf[..end]).flat_map(|l| parse_line(l, since)).collect();
+        let first = if known.is_none() && from > 0 { buf.iter().position(|&b| b == b'\n').map_or(0, |p| p + 1) } else { 0 };
+        if first > end {
+            return vec![];
+        }
+        let found = lines(&buf[first..end]).flat_map(|l| parse_line(l, since)).collect();
         self.take_new(found)
     }
 
@@ -207,6 +215,8 @@ fn lines(buf: &[u8]) -> impl Iterator<Item = &str> {
 }
 
 /// A running watcher; dropping it stops its thread and waits for it to finish.
+/// That wait includes a callback that is running: do not drop a `Watch` while holding a lock
+/// the callback takes, or the two wait on each other.
 pub struct Watch {
     stop: mpsc::Sender<Msg>,
     thread: Option<JoinHandle<()>>,
@@ -227,12 +237,12 @@ impl Drop for Watch {
 }
 
 /// Calls `on_replies` with replies written to `dir`'s transcripts at or after `since`.
-/// Waits for `dir` to appear. A filesystem watcher wakes it; a 2 s poll is the backstop.
-pub fn watch(dir: PathBuf, since: SystemTime, on_replies: impl Fn(Vec<Reply>) + Send + 'static) -> Watch {
+/// Pass the `Reader` that ran `history`, so replies it sent are not sent again. Waits for `dir` to appear. A filesystem watcher wakes it; a 2 s poll is the backstop.
+pub fn watch(dir: PathBuf, since: SystemTime, reader: Reader, on_replies: impl Fn(Vec<Reply>) + Send + 'static) -> Watch {
     let (tx, rx) = mpsc::channel();
     let events = tx.clone();
     let thread = std::thread::spawn(move || {
-        let mut reader = Reader::new();
+        let mut reader = reader;
         let mut watcher: Option<notify::RecommendedWatcher> = None;
         loop {
             if watcher.is_none() && dir.is_dir() {
@@ -428,7 +438,7 @@ mod tests {
         let dir = root.path().join("slug");
         let (tx, rx) = mpsc::channel();
         let since = parse_time(TS).unwrap();
-        let w = watch(dir.clone(), since, move |r| {
+        let w = watch(dir.clone(), since, Reader::new(), move |r| {
             let _ = tx.send(r);
         });
         std::thread::sleep(Duration::from_millis(300));
@@ -442,5 +452,44 @@ mod tests {
         drop(w);
         assert!(t.elapsed() < Duration::from_millis(500), "drop took {:?}", t.elapsed());
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn watch_continues_after_history_without_repeats() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().to_path_buf();
+        let file = dir.join("s.jsonl");
+        append(&file, &format!("{}\n", line("one", TS, &["1"])));
+        append(&file, &format!("{}\n", line("two", TS, &["2"])));
+        let mut reader = Reader::new();
+        assert_eq!(reader.history(&dir).len(), 2);
+        let (tx, rx) = mpsc::channel();
+        let _w = watch(dir.clone(), parse_time(TS).unwrap(), reader, move |r| {
+            let _ = tx.send(r);
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        append(&file, &format!("{}\n", line("three", TS, &["3"])));
+        let got = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(got.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["three:0"]);
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn read_new_of_an_unseen_large_file_reads_only_the_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("big.jsonl");
+        {
+            let mut f = std::io::BufWriter::new(File::create(&file).unwrap());
+            let pad = format!(r#"{{"type":"user","uuid":"p","message":{{"content":"{}"}}}}"#, "x".repeat(9_000));
+            for _ in 0..(30 * 1024 * 1024 / (pad.len() + 1)) {
+                writeln!(f, "{pad}").unwrap();
+            }
+            writeln!(f, "{}", line("last", TS, &["the end"])).unwrap();
+        }
+        let mut r = Reader::new();
+        let t = Instant::now();
+        let got = r.read_new(&file, Some(parse_time(TS).unwrap()));
+        assert!(t.elapsed() < Duration::from_millis(300), "took {:?}", t.elapsed());
+        assert_eq!(got.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["last:0"]);
     }
 }
