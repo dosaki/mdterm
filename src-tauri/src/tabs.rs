@@ -3,8 +3,8 @@
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use base64::engine::general_purpose::STANDARD;
@@ -21,6 +21,9 @@ const TICK: Duration = Duration::from_millis(100);
 const QUIET: Duration = Duration::from_millis(300);
 /// The least time between two checks.
 const EVERY: Duration = Duration::from_secs(1);
+/// The most bytes the writer puts into the pty in one go, so that it looks
+/// for a cancel (see `Input::interrupt`) between pieces of a long paste.
+const PIECE: usize = 256;
 
 /// What a tab streams to the window.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -43,9 +46,88 @@ type Master = Arc<Mutex<Box<dyn MasterPty + Send>>>;
 /// the foreground process (`MasterPty::process_group_leader`).
 pub struct Tab {
     pub master: Master,
-    writer: Mutex<Box<dyn Write + Send>>,
+    input: Input,
     child: Mutex<Box<dyn Child + Send + Sync>>,
     stop: Arc<AtomicBool>,
+}
+
+/// What is typed or pasted into a tab, on its way to the pty. A writer
+/// thread empties the queue, so a write never waits for the program to
+/// read: a pty takes only about 1 KB that the program has not read.
+struct Input {
+    tx: mpsc::Sender<(u64, Vec<u8>)>,
+    /// Bytes queued or being written.
+    pending: Arc<AtomicUsize>,
+    /// Bumped by a cancel: the writer drops what was queued before it.
+    epoch: Arc<AtomicU64>,
+}
+
+impl Input {
+    fn start(mut writer: Box<dyn Write + Send>, master: Master) -> Input {
+        let (tx, rx) = mpsc::channel::<(u64, Vec<u8>)>();
+        let pending = Arc::new(AtomicUsize::new(0));
+        let epoch = Arc::new(AtomicU64::new(0));
+        let (left, now) = (pending.clone(), epoch.clone());
+        #[cfg(target_os = "macos")]
+        let fd = master.lock().ok().and_then(|m| m.as_raw_fd());
+        #[cfg(not(target_os = "macos"))]
+        let _ = master;
+        std::thread::spawn(move || {
+            for (at, bytes) in rx {
+                let mut done = 0;
+                while done < bytes.len() && at == now.load(Ordering::SeqCst) {
+                    let end = (done + PIECE).min(bytes.len());
+                    if writer.write_all(&bytes[done..end]).and_then(|_| writer.flush()).is_err() {
+                        break;
+                    }
+                    left.fetch_sub(end - done, Ordering::SeqCst);
+                    done = end;
+                    // A cancel came while this piece waited: it may have
+                    // landed after the cancel's flush, so flush again.
+                    #[cfg(target_os = "macos")]
+                    if at != now.load(Ordering::SeqCst) {
+                        if let Some(fd) = fd {
+                            unsafe { libc::tcflush(fd, libc::TCIFLUSH) };
+                        }
+                    }
+                }
+                left.fetch_sub(bytes.len() - done, Ordering::SeqCst);
+            }
+        });
+        Input { tx, pending, epoch }
+    }
+
+    /// Queues `bytes` and returns at once.
+    fn push(&self, bytes: &[u8]) -> io::Result<()> {
+        self.pending.fetch_add(bytes.len(), Ordering::SeqCst);
+        let at = self.epoch.load(Ordering::SeqCst);
+        self.tx.send((at, bytes.to_vec())).map_err(|_| {
+            self.pending.fetch_sub(bytes.len(), Ordering::SeqCst);
+            io::Error::new(io::ErrorKind::BrokenPipe, "the tab is closed")
+        })
+    }
+
+    /// Drops what is queued, as a terminal's line discipline flushes its
+    /// input on Ctrl+C.
+    fn cancel(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// The signal a lone byte stands for, as the line discipline would send it:
+/// only with `ISIG` on, for the terminal's own interrupt, quit and suspend
+/// characters. Also whether the input is flushed with it (no `NOFLSH`).
+#[cfg(unix)]
+fn signal_of(bytes: &[u8], t: &libc::termios) -> Option<(libc::c_int, bool)> {
+    let [b] = bytes else { return None };
+    if t.c_lflag & libc::ISIG == 0 || *b == libc::_POSIX_VDISABLE as u8 {
+        return None;
+    }
+    let sig = [(libc::VINTR, libc::SIGINT), (libc::VQUIT, libc::SIGQUIT), (libc::VSUSP, libc::SIGTSTP)]
+        .into_iter()
+        .find(|&(i, _)| t.c_cc[i] == *b)?
+        .1;
+    Some((sig, t.c_lflag & libc::NOFLSH == 0))
 }
 
 fn io_err(e: impl std::fmt::Display) -> io::Error {
@@ -77,6 +159,7 @@ pub fn spawn(
     let mut reader = pair.master.try_clone_reader().map_err(io_err)?;
     let writer = pair.master.take_writer().map_err(io_err)?;
     let master: Master = Arc::new(Mutex::new(pair.master));
+    let input = Input::start(writer, master.clone());
     let stop = Arc::new(AtomicBool::new(false));
     let activity = Arc::new(Mutex::new(Activity { last: Instant::now(), fresh: false }));
     {
@@ -102,7 +185,7 @@ pub fn spawn(
         let (master, stop) = (master.clone(), stop.clone());
         std::thread::spawn(move || agent_loop(master, activity, stop, on_frame));
     }
-    Ok(Tab { master, writer: Mutex::new(writer), child: Mutex::new(child), stop })
+    Ok(Tab { master, input, child: Mutex::new(child), stop })
 }
 
 /// The Claude being watched: which process, and its transcript watcher.
@@ -168,10 +251,40 @@ fn agent_loop(master: Master, activity: Arc<Mutex<Activity>>, stop: Arc<AtomicBo
 }
 
 impl Tab {
+    /// Queues `bytes` for the program and returns at once. While earlier
+    /// input still waits for the program to read it, Ctrl+C (or the quit or
+    /// suspend key) cannot get through the pty, so it is done here as the
+    /// line discipline would: the foreground group gets the signal and the
+    /// unread input is dropped.
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
-        let mut w = self.writer.lock().unwrap();
-        w.write_all(bytes)?;
-        w.flush()
+        #[cfg(unix)]
+        if self.input.pending.load(Ordering::SeqCst) > 0 && self.interrupt(bytes) {
+            return Ok(());
+        }
+        self.input.push(bytes)
+    }
+
+    /// Sends the signal `bytes` stands for, if any; true when it did.
+    #[cfg(unix)]
+    fn interrupt(&self, bytes: &[u8]) -> bool {
+        let m = self.master.lock().unwrap();
+        let (Some(fd), Some(pgrp)) = (m.as_raw_fd(), m.process_group_leader()) else { return false };
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        if unsafe { libc::tcgetattr(fd, &mut t) } != 0 {
+            return false;
+        }
+        let Some((sig, flush)) = signal_of(bytes, &t) else { return false };
+        if flush {
+            self.input.cancel();
+            // On macOS the master and the program's end share one tty, so
+            // this drops what the program has not read yet.
+            #[cfg(target_os = "macos")]
+            unsafe {
+                libc::tcflush(fd, libc::TCIFLUSH)
+            };
+        }
+        unsafe { libc::kill(-pgrp, sig) };
+        true
     }
 
     pub fn resize(&self, rows: u16, cols: u16) {
@@ -180,6 +293,7 @@ impl Tab {
 
     pub fn close(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.input.cancel();
         let _ = self.child.lock().unwrap().kill();
     }
 }
@@ -210,6 +324,87 @@ mod tests {
         }
         assert_eq!(String::from_utf8_lossy(&text), "hello");
         tab.close();
+    }
+
+    /// Collects the tab's output until `want` shows after `from`, or `wait` passes.
+    fn wait_for(rx: &mpsc::Receiver<TabFrame>, text: &mut Vec<u8>, want: &str, wait: Duration) -> bool {
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            if String::from_utf8_lossy(text).contains(want) {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(TabFrame::Output { data }) => text.extend(STANDARD.decode(data).unwrap()),
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_write_returns_at_once_while_the_program_does_not_read() {
+        let mut cmd = CommandBuilder::new("/bin/sleep");
+        cmd.arg("5");
+        let tab = spawn(cmd, 24, 80, |_| {}).unwrap();
+        let start = std::time::Instant::now();
+        // Whole lines: a pty in cooked mode drops an over-long line rather than wait.
+        let _ = tab.write(format!("{}\n", "x".repeat(63)).repeat(1024).as_bytes());
+        let took = start.elapsed();
+        assert!(took < Duration::from_millis(100), "write took {took:?}");
+        let start = std::time::Instant::now();
+        tab.close();
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(1), "close took {took:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_gets_past_a_paste_the_program_does_not_read() {
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.args(["-c", "stty -echo; trap 'echo INT' INT; echo READY; sleep 10; echo AFTER; exec cat"]);
+        let (tx, rx) = mpsc::channel();
+        let tab = spawn(cmd, 24, 80, move |f| {
+            let _ = tx.send(f);
+        })
+        .unwrap();
+        let mut text = Vec::new();
+        assert!(wait_for(&rx, &mut text, "READY", Duration::from_secs(5)));
+        let start = std::time::Instant::now();
+        let _ = tab.write("echo a pasted line of a script\n".repeat(60).as_bytes());
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = tab.write(&[3]);
+        assert!(wait_for(&rx, &mut text, "AFTER", Duration::from_secs(3)), "no AFTER: {}", String::from_utf8_lossy(&text));
+        assert!(start.elapsed() < Duration::from_secs(3), "Ctrl+C waited for the paste");
+        let _ = tab.write(b"marker\n");
+        assert!(wait_for(&rx, &mut text, "marker", Duration::from_secs(3)));
+        let out = String::from_utf8_lossy(&text).into_owned();
+        let after = out.split("AFTER").nth(1).unwrap();
+        // macOS drops what the program had not read, as a terminal does on Ctrl+C.
+        #[cfg(target_os = "macos")]
+        assert!(!after.contains("pasted"), "the paste reached the program after Ctrl+C: {after}");
+        let _ = after;
+        tab.close();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_lone_signal_key_with_isig_is_a_signal() {
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        t.c_lflag = libc::ISIG;
+        t.c_cc[libc::VINTR] = 3;
+        t.c_cc[libc::VQUIT] = 0x1c;
+        t.c_cc[libc::VSUSP] = 0x1a;
+        assert_eq!(signal_of(&[3], &t), Some((libc::SIGINT, true)));
+        assert_eq!(signal_of(&[0x1c], &t), Some((libc::SIGQUIT, true)));
+        assert_eq!(signal_of(&[0x1a], &t), Some((libc::SIGTSTP, true)));
+        assert_eq!(signal_of(b"a", &t), None);
+        assert_eq!(signal_of(&[3, 3], &t), None);
+        t.c_lflag = libc::ISIG | libc::NOFLSH;
+        assert_eq!(signal_of(&[3], &t), Some((libc::SIGINT, false)));
+        t.c_lflag = 0;
+        assert_eq!(signal_of(&[3], &t), None);
     }
 
     #[cfg(unix)]

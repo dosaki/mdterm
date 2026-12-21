@@ -31,7 +31,7 @@ impl Tabs {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tab_open(
     app: tauri::AppHandle,
     tabs: State<Tabs>,
@@ -72,6 +72,9 @@ fn tab_open(
     Ok(id)
 }
 
+/// Queues `data` (base64) for the tab and returns at once. It stays on the
+/// main thread, which runs commands in the order they come, so keystrokes
+/// keep their order.
 #[tauri::command]
 fn tab_write(tabs: State<Tabs>, id: u32, data: String) -> Result<(), String> {
     let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
@@ -84,9 +87,12 @@ fn tab_resize(tabs: State<Tabs>, id: u32, rows: u16, cols: u16) -> Result<(), St
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tab_close(tabs: State<Tabs>, id: u32) {
-    if let Some(tab) = tabs.open.lock().unwrap().remove(&id) {
+    // Out of the map first: `close` can take a while, and the map's lock
+    // must not be held through it.
+    let tab = tabs.open.lock().unwrap().remove(&id);
+    if let Some(tab) = tab {
         tab.close();
     }
 }
