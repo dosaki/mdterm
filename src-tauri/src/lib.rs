@@ -1,4 +1,6 @@
+mod agent;
 mod env;
+mod procinfo;
 mod settings;
 mod tabs;
 
