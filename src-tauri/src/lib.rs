@@ -1,5 +1,6 @@
 mod agent;
 mod env;
+mod images;
 mod procinfo;
 mod settings;
 mod tabs;
@@ -107,6 +108,12 @@ pub fn run() {
         });
     builder
         .manage(Tabs::default())
+        .manage(Mutex::new(images::Allowed::default()))
+        .register_uri_scheme_protocol("mdimg", |ctx, request| {
+            use tauri::Manager;
+            let allowed = ctx.app_handle().state::<Mutex<images::Allowed>>();
+            images::respond(&allowed, request.uri())
+        })
         .invoke_handler(tauri::generate_handler![
             tab_open,
             tab_write,

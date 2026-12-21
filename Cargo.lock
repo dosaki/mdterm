@@ -1826,6 +1826,7 @@ dependencies = [
  "base64 0.22.1",
  "libc",
  "notify",
+ "percent-encoding",
  "portable-pty",
  "serde",
  "serde_json",
