@@ -67,3 +67,8 @@ PR bodies end with `🤖 Generated with [Claude Code](https://claude.com/claude-
   binary at `target/debug/mdterm`.
 - Tests: `cargo test --workspace`, `pnpm test` (the app) and `pnpm -r test`
   (the packages), then `pnpm exec tsc --noEmit`.
+
+## Lore
+
+- **Pitfall:** `style-src 'unsafe-inline'` works only while `index.html` has no inline `<style>`; Tauri adds a nonce/hash for inline styles in the built HTML, which disables `'unsafe-inline'` for xterm's injected styles. (2026-12-21)
+- **Tip:** Tauri applies the CSP only to assets served via `tauri://`; `pnpm tauri dev` loads from devUrl with no CSP, so check CSP changes in a built binary (`pnpm tauri build --debug --no-bundle`). `script-src` needs `'wasm-unsafe-eval'` for the Sixel decoder. (2026-12-21)

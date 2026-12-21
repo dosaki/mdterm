@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashSet;
-use std::fs::File;
+use std::os::unix::fs::OpenOptionsExt;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
@@ -35,6 +35,27 @@ fn scheme(s: &str) -> Option<&str> {
     ok.then_some(head)
 }
 
+/// Paths the OS automounts on access: opening one can contact a host a reply
+/// names. Matched case-insensitively (APFS is) by leading components.
+/// Symlinks are followed by design: canonicalising would itself trigger the mount.
+fn automounted(path: &Path) -> bool {
+    const MOUNTS: [&[&str]; 7] = [
+        &["net"],
+        &["home"],
+        &["network"],
+        &["system", "volumes", "data", "net"],
+        &["system", "volumes", "data", "home"],
+        &["system", "volumes", "data", "network"],
+        &["private", "var", "automount"],
+    ];
+    let names: Vec<String> = path
+        .components()
+        .skip(1)
+        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        .collect();
+    MOUNTS.iter().any(|m| names.len() >= m.len() && m.iter().zip(&names).all(|(a, b)| a == b))
+}
+
 /// The file a Markdown image source names, or `None` when it names
 /// anything else (the web, another scheme, a remote host, a `..` path).
 /// A `?query` or `#fragment` is not stripped: it stays part of the name.
@@ -60,12 +81,11 @@ pub fn resolve(src: &str, cwd: &Path) -> Option<PathBuf> {
     if !path.is_absolute() {
         return None;
     }
-    let mut comps = path.components().skip(1);
-    if comps.clone().any(|c| c == Component::ParentDir) {
+    let mut comps = path.components();
+    if comps.any(|c| c == Component::ParentDir) {
         return None;
     }
-    // macOS automounts /net/<host>, which would contact a host a reply names.
-    if comps.next() == Some(Component::Normal("net".as_ref())) {
+    if automounted(&path) {
         return None;
     }
     Some(path)
@@ -165,7 +185,12 @@ fn sniff(head: &[u8]) -> Option<&'static str> {
 
 /// The file's bytes and its image type, judged by its first bytes.
 pub fn load(path: &Path) -> Result<(Vec<u8>, &'static str), ImageError> {
-    let mut file = File::open(path).map_err(|_| ImageError::NotFound)?;
+    // Non-blocking, so a FIFO cannot hang the open; then fstat the open fd.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .map_err(|_| ImageError::NotFound)?;
     let meta = file.metadata().map_err(|_| ImageError::NotFound)?;
     if !meta.is_file() {
         return Err(ImageError::NotFound);
@@ -256,7 +281,14 @@ mod tests {
         assert_eq!(r("/net"), None);
         assert_eq!(r("file:///net/host/x.png"), None);
         assert_eq!(resolve("x.png", Path::new("/net/h")), None);
-        assert_eq!(r("/network/x.png"), p("/network/x.png"));
+        assert_eq!(r("/network/x.png"), None);
+        assert_eq!(r("/NET/h/x.png"), None);
+        assert_eq!(r("/Network/Servers/h/x.png"), None);
+        assert_eq!(r("/System/Volumes/Data/net/h/x.png"), None);
+        assert_eq!(r("/home/u/x.png"), None);
+        assert_eq!(r("/private/var/automount/x.png"), None);
+        assert_eq!(r("/Users/u/net/x.png"), p("/Users/u/net/x.png"));
+        assert_eq!(r("/netx/x.png"), p("/netx/x.png"));
     }
 
     #[test]
@@ -314,6 +346,18 @@ mod tests {
         let mut big = PNG.to_vec();
         big.resize(11 * 1024 * 1024, 0);
         assert_eq!(load(&file(&d, "big.png", &big)), Err(ImageError::TooBig));
+    }
+
+    #[test]
+    fn load_does_not_hang_on_a_fifo() {
+        let d = tempfile::tempdir().unwrap();
+        let fifo = d.path().join("pipe.png");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(load(&fifo)).ok());
+        let got = rx.recv_timeout(std::time::Duration::from_secs(2)).expect("load hung on a FIFO");
+        assert!(matches!(got, Err(ImageError::NotImage | ImageError::NotFound)));
     }
 
     #[test]

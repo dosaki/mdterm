@@ -109,10 +109,15 @@ pub fn run() {
     builder
         .manage(Tabs::default())
         .manage(Mutex::new(images::Allowed::default()))
-        .register_uri_scheme_protocol("mdimg", |ctx, request| {
+        .register_asynchronous_uri_scheme_protocol("mdimg", |ctx, request, responder| {
             use tauri::Manager;
-            let allowed = ctx.app_handle().state::<Mutex<images::Allowed>>();
-            images::respond(&allowed, request.uri())
+            // Off the main thread: a slow file must not stall the window.
+            let app = ctx.app_handle().clone();
+            let uri = request.uri().clone();
+            std::thread::spawn(move || {
+                let allowed = app.state::<Mutex<images::Allowed>>();
+                responder.respond(images::respond(&allowed, &uri));
+            });
         })
         .invoke_handler(tauri::generate_handler![
             tab_open,
