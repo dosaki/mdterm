@@ -8,6 +8,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { closeTab, decode, openTab, resizeTab, writeTab, type TabFrame } from "./backend";
 import { appKey, type AppAction } from "./keys";
+import { coverSelection } from "./selection";
 import { currentTheme, onThemeChange } from "./theme";
 
 const MAC = navigator.platform.toLowerCase().includes("mac");
@@ -70,6 +71,10 @@ export class Tab {
     this.term.attachCustomKeyEventHandler((ev) => this.key(ev));
     this.term.onData((s) => this.send(encoder.encode(s)));
     this.term.onBinary((s) => this.send(Uint8Array.from(s, (c) => c.charCodeAt(0))));
+    // A new terminal selection replaces one in a cover, so Copy takes the newer.
+    this.term.onSelectionChange(() => {
+      if (this.term.hasSelection() && coverSelection(this.el)) window.getSelection()?.removeAllRanges();
+    });
     this.term.onTitleChange((t) => {
       this.programTitle = t;
       this.events.onTitle(this.title());
@@ -136,9 +141,13 @@ export class Tab {
     this.events.onBadge();
   }
 
-  /** Copies the selection; on macOS the Edit menu calls this too. */
+  /**
+   * Copies the selection: text selected in a rendered reply, else the
+   * terminal's. On macOS the Edit menu calls this too, so WebKit's own copy
+   * never runs.
+   */
   copy(): void {
-    const text = this.term.getSelection();
+    const text = coverSelection(this.el) || this.term.getSelection();
     if (text) void writeText(text);
   }
 
