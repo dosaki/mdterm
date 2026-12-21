@@ -15,6 +15,10 @@ on:
         description: Run the tests before building. A release skips them; its pull request ran them.
         type: boolean
         default: true
+      debug:
+        description: Build debug binaries without bundles (pull requests), and keep no release files.
+        type: boolean
+        default: false
     secrets:
       APPLE_CERTIFICATE:
         required: false
@@ -47,17 +51,22 @@ jobs:
       - name: Install the GTK tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Test
         if: inputs.test
         run: |
+          pnpm build
           cargo test --workspace
           pnpm test
           pnpm -r test
           pnpm exec tsc --noEmit
+      - name: Build the debug binary
+        if: inputs.debug
+        run: pnpm tauri build --debug --no-bundle
       - name: Build the bundles
+        if: ${{ !inputs.debug }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
@@ -67,6 +76,7 @@ jobs:
           cp target/release/bundle/appimage/*.AppImage "release/mdterm_${version}_amd64.AppImage"
           ls -la release
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.debug }}
         with:
           name: mdterm-linux-x86_64
           path: release/*
@@ -108,6 +118,7 @@ jobs:
       - name: Test
         if: inputs.test && matrix.arch == 'aarch64'
         run: |
+          pnpm build
           cargo test --workspace
           pnpm test
           pnpm -r test
@@ -148,9 +159,14 @@ jobs:
           echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY" >> "$GITHUB_ENV"
           echo "signing as $APPLE_SIGNING_IDENTITY"
 
+      - name: Build the debug binary
+        if: inputs.debug
+        run: pnpm tauri build --debug --no-bundle --target ${{ matrix.target }}
       - name: Build
+        if: ${{ !inputs.debug }}
         run: pnpm tauri build --target ${{ matrix.target }} --bundles app,dmg
       - name: Package
+        if: ${{ !inputs.debug }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
@@ -160,6 +176,7 @@ jobs:
           cp "$bundle"/dmg/*.dmg "release/mdterm_${version}_${{ matrix.arch }}.dmg"
           ls -la release
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.debug }}
         with:
           name: mdterm-macos-${{ matrix.arch }}
           path: release/*

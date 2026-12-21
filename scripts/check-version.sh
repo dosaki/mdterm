@@ -7,8 +7,14 @@ cd "${1:-$(dirname "$0")/..}"
 tauri="$(node -p "require('./src-tauri/tauri.conf.json').version")"
 pkg="$(node -p "require('./package.json').version")"
 cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
-if [ "$tauri" != "$pkg" ] || [ "$tauri" != "$cargo_version" ]; then
-  echo "version mismatch: src-tauri/tauri.conf.json=$tauri package.json=$pkg Cargo.toml=$cargo_version" >&2
+# The mdterm package's own entry in Cargo.lock.
+lock="$(awk '/^name = "mdterm"$/ { found = 1; next } found && /^version = / { gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
+bad=""
+[ "$pkg" = "$tauri" ] || bad="$bad package.json=$pkg"
+[ "$cargo_version" = "$tauri" ] || bad="$bad Cargo.toml=$cargo_version"
+[ "$lock" = "$tauri" ] || bad="$bad Cargo.lock=$lock"
+if [ -n "$bad" ]; then
+  echo "version mismatch: src-tauri/tauri.conf.json is $tauri, but$bad" >&2
   echo "run: sh scripts/set-version.sh $tauri" >&2
   exit 1
 fi

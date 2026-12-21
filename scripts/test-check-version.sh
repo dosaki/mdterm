@@ -11,10 +11,10 @@ failed=0
 fresh() {
   rm -rf "$tmp/root"
   mkdir -p "$tmp/root/src-tauri"
-  cp "$here/Cargo.toml" "$here/package.json" "$here/RELEASE_NOTES.md" "$tmp/root/"
+  cp "$here/Cargo.toml" "$here/Cargo.lock" "$here/package.json" "$here/RELEASE_NOTES.md" "$tmp/root/"
   cp "$here/src-tauri/tauri.conf.json" "$tmp/root/src-tauri/"
   printf '# 0.0.1\n' > "$tmp/root/RELEASE_NOTES.md"
-  sed -i.bak -E 's/^(version = ")[^"]+(")$/\10.0.1\2/' "$tmp/root/Cargo.toml"
+  sed -i.bak -E 's/^(version = ")[^"]+(")$/\10.0.1\2/' "$tmp/root/Cargo.toml" "$tmp/root/Cargo.lock"
   sed -i.bak -E 's/^(  "version": ")[^"]+(",)$/\10.0.1\2/' "$tmp/root/package.json" "$tmp/root/src-tauri/tauri.conf.json"
   rm -f "$tmp"/root/*.bak "$tmp"/root/src-tauri/*.bak
 }
@@ -39,6 +39,10 @@ expect "all at 0.0.1" 0 ""
 fresh
 sed -i.bak -E 's/^(  "version": ")[^"]+(",)$/\10.0.2\2/' "$tmp/root/package.json"
 expect "package.json at 0.0.2" 1 "package.json"
+
+fresh
+sed -i.bak -E 's/^(version = ")[^"]+(")$/\10.0.2\2/' "$tmp/root/Cargo.lock"
+expect "Cargo.lock at another version" 1 "Cargo.lock"
 
 fresh
 printf '# 0.0.0\n' > "$tmp/root/RELEASE_NOTES.md"

@@ -1,9 +1,8 @@
 name: Release
 
-# Every push to main builds Linux and macOS again, without the tests (the
-# pull request ran them), and then, when the version in
-# src-tauri/tauri.conf.json has no release yet, publishes v<version> with
-# everything they built (`sh scripts/set-version.sh 0.3.0` sets the version
+# Every push to main whose version in src-tauri/tauri.conf.json has no
+# release yet builds Linux and macOS, without the tests (the pull request
+# ran them), and publishes v<version> with everything they built (`sh scripts/set-version.sh 0.3.0` sets the version
 # everywhere; see CLAUDE.md for when to bump it). The release's notes are
 # the top section of RELEASE_NOTES.md.
 on:
@@ -50,9 +49,11 @@ jobs:
   build:
     name: Build
     needs: version
+    # A push whose version is already released builds nothing.
+    if: needs.version.outputs.release == 'true'
     uses: ./.github/workflows/build.yml
     with:
-      sign: ${{ needs.version.outputs.release == 'true' }}
+      sign: true
       # The pull request ran them before the merge.
       test: false
     secrets: inherit
