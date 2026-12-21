@@ -9,8 +9,8 @@ export function alnum(s: string): string {
 }
 
 /**
- * The reply's Markdown as Claude's screen shows it: links become their text,
- * images their alt text and path, and link definitions and code fences'
+ * The reply's Markdown as Claude's screen shows it: links become their text
+ * and URL (or the URL alone), images their alt text and path, and link definitions and code fences'
  * info strings go. The rest stays as written (list numbers show on screen;
  * `**`, `#` and `|` don't, but alnum drops those anyway).
  */
@@ -38,7 +38,7 @@ function collect(tokens: Token[], swaps: [string, string][]): void {
   for (const t of tokens) {
     // Claude's TUI was seen to print `![Maya icon](/a/b.png)` as "Maya icon (/a/b.png)".
     if (t.type === "image") swaps.push([t.raw, `${t.text} (${t.href})`]);
-    else if (t.type === "link") swaps.push([t.raw, shown(t.text, t.tokens ?? [])]);
+    else if (t.type === "link") swaps.push([t.raw, linkShown(t.raw, shown(t.text, t.tokens ?? []), t.href)]);
     else if (t.type === "def") swaps.push([t.raw, ""]);
     else if (t.type === "code" && t.codeBlockStyle !== "indented" && t.lang) {
       const opening = t.raw.trimStart().split("\n")[0];
@@ -49,6 +49,20 @@ function collect(tokens: Token[], swaps: [string, string][]): void {
       for (const row of t.rows) for (const cell of row) collect(cell.tokens, swaps);
     } else if ("tokens" in t && t.tokens) collect(t.tokens, swaps);
   }
+}
+
+/**
+ * A link as Claude's TUI prints it: `text (url)`, or just the URL when the
+ * text is the URL (with or without its `scheme://`, and a trailing `/` on
+ * either side). Autolinks and bare URLs print as written.
+ */
+function linkShown(raw: string, text: string, href: string): string {
+  if (raw === text || raw === `<${text}>`) return text;
+  const bare = (s: string) => s.trim().replace(/\/$/, "");
+  const t = bare(text);
+  const u = bare(href);
+  if (t === u || t === u.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")) return href;
+  return `${text} (${href})`;
 }
 
 export interface Wanted {
