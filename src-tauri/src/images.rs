@@ -39,7 +39,9 @@ fn scheme(s: &str) -> Option<&str> {
 /// names. Matched case-insensitively (APFS is) by leading components.
 /// Symlinks are followed by design: canonicalising would itself trigger the mount.
 fn automounted(path: &Path) -> bool {
-    const MOUNTS: [&[&str]; 7] = [
+    // /home is where users live on Linux, so the macOS points apply there only.
+    #[cfg(target_os = "macos")]
+    const MOUNTS: &[&[&str]] = &[
         &["net"],
         &["home"],
         &["network"],
@@ -48,6 +50,8 @@ fn automounted(path: &Path) -> bool {
         &["system", "volumes", "data", "network"],
         &["private", "var", "automount"],
     ];
+    #[cfg(not(target_os = "macos"))]
+    const MOUNTS: &[&[&str]] = &[&["net"]];
     let names: Vec<String> = path
         .components()
         .skip(1)
@@ -281,14 +285,25 @@ mod tests {
         assert_eq!(r("/net"), None);
         assert_eq!(r("file:///net/host/x.png"), None);
         assert_eq!(resolve("x.png", Path::new("/net/h")), None);
-        assert_eq!(r("/network/x.png"), None);
         assert_eq!(r("/NET/h/x.png"), None);
+        assert_eq!(r("/Users/u/net/x.png"), p("/Users/u/net/x.png"));
+        assert_eq!(r("/netx/x.png"), p("/netx/x.png"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn refuses_macos_automounts() {
+        assert_eq!(r("/network/x.png"), None);
         assert_eq!(r("/Network/Servers/h/x.png"), None);
         assert_eq!(r("/System/Volumes/Data/net/h/x.png"), None);
         assert_eq!(r("/home/u/x.png"), None);
         assert_eq!(r("/private/var/automount/x.png"), None);
-        assert_eq!(r("/Users/u/net/x.png"), p("/Users/u/net/x.png"));
-        assert_eq!(r("/netx/x.png"), p("/netx/x.png"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn allows_linux_homes() {
+        assert_eq!(r("/home/u/x.png"), p("/home/u/x.png"));
     }
 
     #[test]
