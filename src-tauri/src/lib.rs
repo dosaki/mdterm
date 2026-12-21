@@ -3,6 +3,7 @@ mod env;
 mod procinfo;
 mod settings;
 mod tabs;
+mod transcript;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
