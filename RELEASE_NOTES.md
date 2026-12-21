@@ -1,3 +1,9 @@
+# 0.3.0
+
+## New
+
+- The terminal updates itself: when a new version is out, "Update to v…" appears in the tab bar.
+
 # 0.2.0
 
 ## New
