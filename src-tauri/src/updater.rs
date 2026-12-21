@@ -40,7 +40,8 @@ pub async fn update_check(app: AppHandle, pending: State<'_, Pending>) -> Result
 /// Downloads and installs the update the last check found, then restarts.
 #[tauri::command]
 pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Result<(), String> {
-    let Some(found) = pending.0.lock().unwrap().take() else {
+    // Cloned, not taken: a failed install leaves it for the retry.
+    let Some(found) = pending.0.lock().unwrap().clone() else {
         return Err("No update is waiting.".into());
     };
     eprintln!("mdterm: installing {}", found.version);
@@ -49,5 +50,6 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> Resu
         eprintln!("mdterm: {m}");
         m
     })?;
+    *pending.0.lock().unwrap() = None;
     app.restart();
 }
