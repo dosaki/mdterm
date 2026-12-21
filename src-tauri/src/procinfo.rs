@@ -3,9 +3,8 @@
 //! macOS: `KERN_PROCARGS2`, `proc_pidinfo` (`PROC_PIDVNODEPATHINFO` for the
 //! cwd, `PROC_PIDTBSDINFO` for the start time: it holds the same
 //! `p_starttime` as `kinfo_proc`, and libc exposes it). Linux: `/proc/<pid>`;
-//! the start time is the `/proc/<pid>` directory's mtime (the kernel creates
-//! that entry when the process starts), which avoids parsing `stat` and the
-//! boot time. Reading another user's process fails and gives None.
+//! the start time is `/proc/<pid>/stat` field 22 (clock ticks since boot)
+//! divided by `sysconf(_SC_CLK_TCK)`, plus `btime` from `/proc/stat`. Reading another user's process fails and gives None.
 
 // Used by the agent loop (Task 9).
 #![allow(dead_code)]
@@ -63,6 +62,15 @@ pub fn parse_procargs2(buf: &[u8]) -> Option<(PathBuf, Vec<String>, Vec<(String,
         }
     }
     Some((path, argv, env))
+}
+
+/// Field 22 (`starttime`, in clock ticks since boot) of a `/proc/<pid>/stat`
+/// line. `comm` (field 2) sits in parentheses and may hold spaces and
+/// parentheses, so the fields are counted after the last `)`.
+pub fn parse_stat_starttime(line: &str) -> Option<u64> {
+    let after = &line[line.rfind(')')? + 1..];
+    // `after` starts at field 3 (state), so field 22 is index 19.
+    after.split_whitespace().nth(19)?.parse().ok()
 }
 
 #[cfg(target_os = "macos")]
@@ -132,7 +140,19 @@ pub fn proc_info(pid: i32) -> Option<ProcInfo> {
         .filter_map(|s| s.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
         .collect();
     let cwd = std::fs::read_link(dir.join("cwd")).ok();
-    let start = std::fs::metadata(&dir).ok()?.modified().ok()?;
+    let ticks = parse_stat_starttime(&std::fs::read_to_string(dir.join("stat")).ok()?)?;
+    // SAFETY: sysconf only reads a system constant.
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if hz <= 0 {
+        return None;
+    }
+    let btime: u64 = std::fs::read_to_string("/proc/stat")
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())?;
+    let start = std::time::UNIX_EPOCH
+        + std::time::Duration::from_secs(btime)
+        + std::time::Duration::from_secs_f64(ticks as f64 / hz as f64);
     Some(ProcInfo { pid, path, argv, env, cwd, start })
 }
 
@@ -178,6 +198,14 @@ mod tests {
         for n in 0..full.len() {
             let _ = parse_procargs2(&full[..n]); // never panics
         }
+    }
+
+    #[test]
+    fn stat_starttime_survives_a_hostile_comm() {
+        let line = "1234 (a) (b c) S 1 1234 1234 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 1000 50 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0";
+        assert_eq!(parse_stat_starttime(line), Some(987654));
+        assert_eq!(parse_stat_starttime("1 (x) S 1 2"), None);
+        assert_eq!(parse_stat_starttime("no parens"), None);
     }
 
     #[cfg(unix)]

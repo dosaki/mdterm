@@ -23,7 +23,10 @@ pub fn is_claude(p: &ProcInfo) -> bool {
         return true;
     }
     if base(a0) == "node" || base(&path) == "node" {
-        return p.argv.iter().skip(1).any(|a| a.contains("@anthropic-ai/claude-code"));
+        // The script is the first non-flag argument; it must sit inside the package,
+        // so `npm install -g @anthropic-ai/claude-code` and `npx ...` do not count.
+        let script = p.argv.iter().skip(1).find(|a| !a.starts_with('-'));
+        return script.is_some_and(|a| a.contains("node_modules/@anthropic-ai/claude-code/"));
     }
     false
 }
@@ -64,9 +67,14 @@ mod tests {
         assert!(is_claude(&info("/Users/u/.local/share/claude/versions/2.1.332", &["2.1.332"], &[])));
         assert!(is_claude(&info(
             "/usr/local/bin/node",
-            &["node", "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js"],
+            &["node", "--no-warnings", "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js"],
             &[]
         )));
+        let node = "/usr/local/bin/node";
+        let npm = "/usr/local/lib/node_modules/npm/bin/npm-cli.js";
+        assert!(!is_claude(&info(node, &["node", npm, "install", "-g", "@anthropic-ai/claude-code"], &[])));
+        assert!(!is_claude(&info(node, &["node", npm, "update", "@anthropic-ai/claude-code"], &[])));
+        assert!(!is_claude(&info(node, &["node", "/x/npx-cli.js", "@anthropic-ai/claude-code"], &[])));
         assert!(!is_claude(&info("/bin/zsh", &["zsh"], &[])));
         assert!(!is_claude(&info("/usr/bin/vim", &["vim"], &[])));
         assert!(!is_claude(&info("/usr/local/bin/node", &["node", "server.js"], &[])));
