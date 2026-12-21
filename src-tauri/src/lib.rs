@@ -1,5 +1,116 @@
+mod env;
+mod settings;
+mod tabs;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use portable_pty::CommandBuilder;
+use tauri::ipc::Channel;
+use tauri::{Emitter, State};
+
+use tabs::{Tab, TabFrame};
+
+#[derive(Default)]
+struct Tabs {
+    next: AtomicU32,
+    open: Mutex<HashMap<u32, Arc<Tab>>>,
+}
+
+impl Tabs {
+    fn get(&self, id: u32) -> Result<Arc<Tab>, String> {
+        self.open.lock().unwrap().get(&id).cloned().ok_or_else(|| format!("no tab {id}"))
+    }
+}
+
+#[tauri::command]
+fn tab_open(
+    tabs: State<Tabs>,
+    cwd: Option<String>,
+    rows: u16,
+    cols: u16,
+    on_frame: Channel<TabFrame>,
+) -> Result<u32, String> {
+    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let mut cmd = CommandBuilder::new(shell);
+    cmd.arg("-l");
+    cmd.cwd(cwd.filter(|c| std::path::Path::new(c).is_dir()).unwrap_or(home));
+    cmd.env_clear();
+    for (k, v) in env::shell_env(std::env::vars().collect(), &[]) {
+        cmd.env(k, v);
+    }
+    let tab = tabs::spawn(cmd, rows, cols, move |f| {
+        let _ = on_frame.send(f);
+    })
+    .map_err(|e| e.to_string())?;
+    let id = tabs.next.fetch_add(1, Ordering::Relaxed);
+    tabs.open.lock().unwrap().insert(id, Arc::new(tab));
+    Ok(id)
+}
+
+#[tauri::command]
+fn tab_write(tabs: State<Tabs>, id: u32, data: String) -> Result<(), String> {
+    let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
+    tabs.get(id)?.write(&bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn tab_resize(tabs: State<Tabs>, id: u32, rows: u16, cols: u16) -> Result<(), String> {
+    tabs.get(id)?.resize(rows, cols);
+    Ok(())
+}
+
+#[tauri::command]
+fn tab_close(tabs: State<Tabs>, id: u32) {
+    if let Some(tab) = tabs.open.lock().unwrap().remove(&id) {
+        tab.close();
+    }
+}
+
+/// The macOS menu bar. Edit's Copy and Paste are our own items, not the
+/// predefined ones: those copy the page's selection, and xterm keeps its own.
+/// They tell the window (a "menu" event) and the window does the work.
+#[cfg(target_os = "macos")]
+fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{MenuItem, PredefinedMenuItem, SubmenuBuilder};
+    let copy = MenuItem::with_id(app, "copy", "Copy", true, Some("CmdOrCtrl+C"))?;
+    let paste = MenuItem::with_id(app, "paste", "Paste", true, Some("CmdOrCtrl+V"))?;
+    let app_menu = SubmenuBuilder::new(app, "mdterm")
+        .item(&PredefinedMenuItem::hide(app, None)?)
+        .item(&PredefinedMenuItem::hide_others(app, None)?)
+        .separator()
+        .item(&PredefinedMenuItem::quit(app, None)?)
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "Edit").item(&copy).item(&paste).build()?;
+    let window = SubmenuBuilder::new(app, "Window")
+        .item(&PredefinedMenuItem::minimize(app, None)?)
+        .item(&PredefinedMenuItem::fullscreen(app, None)?)
+        .build()?;
+    tauri::menu::Menu::with_items(app, &[&app_menu, &edit, &window])
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().plugin(tauri_plugin_clipboard_manager::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(|app| menu(app))
+        .on_menu_event(|app, event| {
+            let _ = app.emit("menu", event.id().0.clone());
+        });
+    builder
+        .manage(Tabs::default())
+        .invoke_handler(tauri::generate_handler![
+            tab_open,
+            tab_write,
+            tab_resize,
+            tab_close,
+            settings::settings_get,
+            settings::settings_set
+        ])
         .run(tauri::generate_context!())
         .expect("error while running mdterm");
 }

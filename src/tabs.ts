@@ -1,0 +1,107 @@
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { AppAction } from "./keys";
+import { Tab } from "./tab";
+
+type Entry = { tab: Tab; button: HTMLButtonElement; label: HTMLSpanElement; badge: HTMLSpanElement };
+
+/** The tab bar and the tabs behind it. */
+export class Tabs {
+  private entries: Entry[] = [];
+  private current: Entry | undefined;
+  private bar = document.createElement("div");
+  private strip = document.createElement("div");
+  private panes = document.createElement("div");
+  private count = 0;
+
+  constructor(root: HTMLElement) {
+    this.bar.className = "tab-bar";
+    this.strip.className = "tab-strip";
+    this.panes.className = "tab-panes";
+    const add = document.createElement("button");
+    add.className = "tab-add";
+    add.textContent = "+";
+    add.title = "New tab";
+    add.addEventListener("click", () => this.open());
+    this.bar.append(this.strip, add);
+    root.append(this.bar, this.panes);
+    void listen<string>("menu", (e) => {
+      if (e.payload === "copy") this.current?.tab.copy();
+      else if (e.payload === "paste") this.current?.tab.paste();
+    });
+  }
+
+  /** Opens a tab in the current tab's folder (`$HOME` when it is not known). */
+  open(): void {
+    const entry = {} as Entry;
+    const tab = new Tab(
+      {
+        onAction: (a) => this.action(a),
+        onExit: () => this.close(entry),
+        onTitle: (t) => this.setLabel(entry, t),
+      },
+      this.current?.tab.cwd,
+    );
+    const button = document.createElement("button");
+    button.className = "tab-button";
+    const label = document.createElement("span");
+    label.className = "tab-label";
+    label.textContent = `Tab ${++this.count}`;
+    const badge = document.createElement("span");
+    badge.className = "tab-badge";
+    badge.hidden = true;
+    button.append(label, badge);
+    button.addEventListener("click", () => this.select(entry));
+    Object.assign(entry, { tab, button, label, badge });
+    this.entries.push(entry);
+    this.strip.appendChild(button);
+    tab.mount(this.panes);
+    this.select(entry);
+  }
+
+  /** Sets the "N rendered" badge on a tab; 0 hides it. */
+  setBadge(tab: Tab, rendered: number): void {
+    const entry = this.entries.find((e) => e.tab === tab);
+    if (!entry) return;
+    entry.badge.hidden = rendered === 0;
+    entry.badge.textContent = `${rendered} rendered`;
+  }
+
+  private setLabel(entry: Entry, title: string): void {
+    if (title) entry.label.textContent = title;
+  }
+
+  private select(entry: Entry): void {
+    this.current = entry;
+    for (const e of this.entries) {
+      const on = e === entry;
+      e.button.classList.toggle("active", on);
+      e.tab.show(on);
+    }
+  }
+
+  private close(entry: Entry): void {
+    const i = this.entries.indexOf(entry);
+    if (i < 0) return;
+    this.entries.splice(i, 1);
+    entry.tab.close();
+    entry.button.remove();
+    if (this.entries.length === 0) {
+      this.current = undefined;
+      void getCurrentWindow().close();
+    } else if (this.current === entry) {
+      this.select(this.entries[Math.min(i, this.entries.length - 1)]);
+    }
+  }
+
+  private action(a: AppAction): void {
+    if (a === "newTab") this.open();
+    else if (a === "closeTab") {
+      if (this.current) this.close(this.current);
+    } else if (typeof a === "object") {
+      const target = this.entries[a.tab];
+      if (target) this.select(target);
+    }
+    // "rawView" belongs to the swap, added with it.
+  }
+}
