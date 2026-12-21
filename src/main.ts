@@ -12,5 +12,10 @@ document.addEventListener("click", (e) => {
   openLink(a.href);
 });
 
+// WebKit's own right-click menu offers Reload (which would drop every tab's
+// page while its shell runs on) and Inspect Element. Selecting text still
+// works, and Cmd+C copies it.
+document.addEventListener("contextmenu", (e) => e.preventDefault());
+
 const tabs = new Tabs(document.getElementById("app")!);
 tabs.open();
