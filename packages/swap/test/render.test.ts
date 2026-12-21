@@ -103,6 +103,15 @@ describe("renderMarkdown", () => {
     expect(imageUrl.mock.calls.map((c) => c[0])).toEqual(["file:///tmp/a.png", "/tmp/b.png"]);
   });
 
+  it("shows task items as done or to do", () => {
+    const el = renderMarkdown("- [x] done\n- [ ] todo", reply, () => null);
+    const items = el.querySelectorAll("li");
+    expect(items[0].querySelector(".swap-task-done")?.textContent).toBe("☑");
+    expect(items[1].querySelector(".swap-task-todo")?.textContent).toBe("☐");
+    expect([...items].map((li) => li.textContent)).toEqual(["☑ done", "☐ todo"]);
+    expect(el.querySelector("input")).toBeNull();
+  });
+
   it("opens links in the browser", () => {
     const el = renderMarkdown("[docs](https://e.x/docs)", reply, () => null);
     const a = el.querySelector("a")!;

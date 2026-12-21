@@ -13,6 +13,9 @@ const marked = new Marked({
   async: false,
   renderer: {
     image: ({ href, text }) => `<img data-swap-src="${escapeAttr(href)}" alt="${escapeAttr(text)}">`,
+    // A task item's box as a character: `input` is forbidden below.
+    checkbox: ({ checked }) =>
+      checked ? '<span class="swap-task-done">☑</span> ' : '<span class="swap-task-todo">☐</span> ',
   },
 });
 
