@@ -1,4 +1,4 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openLink } from "./links";
 import { Tabs } from "./tabs";
 
 // A reply's links (target=_blank) open in the default browser or mail app,
@@ -9,7 +9,7 @@ document.addEventListener("click", (e) => {
   const handled = e.defaultPrevented; // e.g. "Load image" inside the link
   e.preventDefault();
   if (handled) return;
-  if (/^(https?|mailto):/i.test(a.href)) void openUrl(a.href);
+  openLink(a.href);
 });
 
 const tabs = new Tabs(document.getElementById("app")!);
