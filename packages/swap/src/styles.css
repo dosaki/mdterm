@@ -1,0 +1,248 @@
+/* The covers over Claude's replies. The layer sets the --swap-* variables
+   from the terminal: its colours, font, row height and cell width. */
+
+.swap-layer {
+  --swap-bg: #000;
+  --swap-fg: #fff;
+  --swap-red: #cd3131;
+  --swap-green: #0dbc79;
+  --swap-yellow: #e5e510;
+  --swap-blue: #2472c8;
+  --swap-magenta: #bc3fbc;
+  --swap-cyan: #11a8cd;
+  --swap-muted: #8a8a8a;
+  --swap-row: 15px;
+  --swap-cell: 8px;
+  --swap-font-size: 13px;
+  --swap-mono: ui-monospace, Menlo, monospace;
+  --swap-line: color-mix(in srgb, var(--swap-fg) 22%, transparent);
+  --swap-tint: color-mix(in srgb, var(--swap-fg) 8%, transparent);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.swap-block {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: auto;
+  background: var(--swap-bg);
+  color: var(--swap-fg);
+  cursor: auto;
+}
+
+/* Claude's own reply mark, in the first column, where Claude prints it. */
+.swap-block::before {
+  content: "⏺";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--swap-cell) * 2);
+  font: var(--swap-font-size) / var(--swap-row) var(--swap-mono);
+  color: var(--swap-muted);
+}
+
+.swap-body {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: hidden;
+  padding: 0 calc(var(--swap-cell) * 2);
+}
+
+.swap-over > .swap-body {
+  overflow-y: auto;
+}
+
+.swap-over::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--swap-row) * 2);
+  background: linear-gradient(transparent, var(--swap-bg));
+  pointer-events: none;
+}
+
+/* The rendered text: one row per line, and a row between paragraphs, so
+   plain text sits on Claude's rows. */
+.swap-md {
+  font: var(--swap-font-size) / var(--swap-row) -apple-system, system-ui, sans-serif;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.swap-md > *,
+.swap-md li > p {
+  margin: 0 0 var(--swap-row);
+}
+.swap-md > :last-child,
+.swap-md li > :last-child {
+  margin-bottom: 0;
+}
+.swap-md h1,
+.swap-md h2,
+.swap-md h3,
+.swap-md h4,
+.swap-md h5,
+.swap-md h6 {
+  font-size: 1em;
+  font-weight: 700;
+}
+.swap-md h1 {
+  font-size: 1.2em;
+}
+.swap-md h2 {
+  font-size: 1.1em;
+}
+.swap-md ul,
+.swap-md ol {
+  padding-left: calc(var(--swap-cell) * 3);
+}
+.swap-md ul ul,
+.swap-md ol ol,
+.swap-md ul ol,
+.swap-md ol ul {
+  margin: 0;
+}
+.swap-md a {
+  color: var(--swap-blue);
+}
+.swap-md code {
+  font-family: var(--swap-mono);
+  font-size: 0.95em;
+  background: var(--swap-tint);
+  border-radius: 3px;
+  padding: 0 0.2em;
+}
+.swap-md pre {
+  background: var(--swap-tint);
+  border-radius: 4px;
+  padding: 0 var(--swap-cell);
+  overflow-x: auto;
+}
+.swap-md pre code {
+  background: none;
+  padding: 0;
+}
+.swap-md table {
+  border-collapse: collapse;
+}
+.swap-md th,
+.swap-md td {
+  border: 1px solid var(--swap-line);
+  padding: 0 var(--swap-cell);
+  text-align: left;
+  vertical-align: top;
+}
+.swap-md blockquote {
+  margin-left: 0;
+  padding-left: var(--swap-cell);
+  border-left: 2px solid var(--swap-line);
+  color: var(--swap-muted);
+}
+.swap-md hr {
+  border: 0;
+  border-top: 1px solid var(--swap-line);
+}
+.swap-md img {
+  display: block;
+  max-width: 100%;
+  max-height: max(160px, var(--swap-h, 160px));
+  cursor: zoom-in;
+}
+.swap-alt {
+  font-style: italic;
+  color: var(--swap-muted);
+}
+
+.swap-copy,
+.swap-expand,
+.swap-load-img {
+  font: 11px / 16px -apple-system, system-ui, sans-serif;
+  color: var(--swap-fg);
+  background: color-mix(in srgb, var(--swap-fg) 12%, var(--swap-bg));
+  border: 1px solid var(--swap-line);
+  border-radius: 4px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+.swap-copy,
+.swap-expand {
+  position: absolute;
+  right: calc(var(--swap-cell) * 2);
+  z-index: 1;
+}
+.swap-copy {
+  top: 0;
+  opacity: 0;
+}
+.swap-block:hover .swap-copy {
+  opacity: 1;
+}
+.swap-expand {
+  bottom: 2px;
+  display: none;
+}
+.swap-over .swap-expand {
+  display: block;
+}
+
+.swap-pop {
+  position: absolute;
+  inset: 4% 5%;
+  z-index: 2;
+  pointer-events: auto;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: var(--swap-row) calc(var(--swap-cell) * 2);
+  background: var(--swap-bg);
+  color: var(--swap-fg);
+  border: 1px solid var(--swap-line);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgb(0 0 0 / 45%);
+}
+.swap-pop img {
+  max-width: 100%;
+  max-height: none;
+  cursor: auto;
+}
+
+/* Code, coloured with the terminal's own palette. */
+.swap-md .hljs-keyword,
+.swap-md .hljs-selector-tag,
+.swap-md .hljs-literal,
+.swap-md .hljs-doctag {
+  color: var(--swap-magenta);
+}
+.swap-md .hljs-string,
+.swap-md .hljs-regexp,
+.swap-md .hljs-addition {
+  color: var(--swap-green);
+}
+.swap-md .hljs-number,
+.swap-md .hljs-symbol,
+.swap-md .hljs-variable.language_ {
+  color: var(--swap-yellow);
+}
+.swap-md .hljs-title,
+.swap-md .hljs-section,
+.swap-md .hljs-attr,
+.swap-md .hljs-property {
+  color: var(--swap-blue);
+}
+.swap-md .hljs-built_in,
+.swap-md .hljs-type,
+.swap-md .hljs-meta {
+  color: var(--swap-cyan);
+}
+.swap-md .hljs-deletion {
+  color: var(--swap-red);
+}
+.swap-md .hljs-comment,
+.swap-md .hljs-quote {
+  color: var(--swap-muted);
+  font-style: italic;
+}

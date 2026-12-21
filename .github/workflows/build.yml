@@ -62,6 +62,14 @@ jobs:
           pnpm test
           pnpm -r test
           pnpm exec tsc --noEmit
+      # The covers in a real xterm, in WebKit (the engine of macOS's
+      # WKWebView); on Linux only, which is enough to check them.
+      - name: Install WebKit for the overlay checks
+        if: inputs.test
+        run: pnpm --filter @mdterm/swap exec playwright install --with-deps webkit
+      - name: Overlay checks
+        if: inputs.test
+        run: pnpm --filter @mdterm/swap test:e2e
       - name: Build the debug binary
         if: inputs.debug
         run: pnpm tauri build --debug --no-bundle
