@@ -169,4 +169,44 @@ describe("which rows a reply gets", () => {
     const w = wanted("The build passed and the release notes are up to date.");
     expect(assign(lines, [{ id: "r", w }]).get("r")).toEqual({ start: 5, end: 6 });
   });
+
+  it("a look-alike long reply, the same but in the middle, gets no rows", () => {
+    // Two reports from one template: the same opening and closing, a different middle.
+    const yesterday = [
+      "## PR review watch",
+      "",
+      "I checked the open pull requests that ask for your review.",
+      "",
+      "- questlog-api#16 is ready to approve: the tests pass and the change is small.",
+      "- coral-boards#412 needs changes: the migration drops a column that the export still reads.",
+      "",
+      "Nothing else needs you right now. I will check again in an hour.",
+    ].join("\n");
+    const today = [
+      "## PR review watch",
+      "",
+      "I checked the open pull requests that ask for your review.",
+      "",
+      "- hermes#7 has a security problem: the token is logged in plain text. Do not approve it.",
+      "- bullseye#88 conflicts with main and must be rebased before anyone reviews it.",
+      "",
+      "Nothing else needs you right now. I will check again in an hour.",
+    ].join("\n");
+    const lines = synthetic([
+      "> /pr-review-watch",
+      "",
+      "⏺ PR review watch",
+      "",
+      "  I checked the open pull requests that ask for your review.",
+      "",
+      "  - hermes#7 has a security problem: the token is logged in plain text. Do not approve it.",
+      "  - bullseye#88 conflicts with main and must be rebased before anyone reviews it.",
+      "",
+      "  Nothing else needs you right now. I will check again in an hour.",
+      "",
+      "> ",
+    ]);
+    expect(findHits(lines, wanted(yesterday))).toEqual([]);
+    expect(findHits(lines, wanted(today))).toEqual([{ start: 2, end: 9 }]);
+  });
 });

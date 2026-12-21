@@ -148,3 +148,21 @@ test("a reply's raw HTML starts no web request", async ({ page }) => {
   expect(asked).toEqual([]);
   await expect(page.locator("body > .swap-md .swap-load-img")).toHaveCount(3);
 });
+
+test("a newer reply takes its rows from an older reply's cover", async ({ page }) => {
+  await load(page);
+  await page.evaluate(() => new Promise<void>((done) => window.t.term.write("\x1b[H\x1b[2J\x1b[3J", done)));
+  const text = "The build passed and the release notes are up to date, so the branch is ready.";
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) =>
+        window.t.term.write("⏺ The build passed and the release notes are up to\r\n  date, so the branch is ready.\r\n\r\n> ", done),
+      ),
+  );
+  const ids = () => page.evaluate(() => window.t.blocks().map((b) => b.dataset.id));
+  await page.evaluate((text) => window.t.swap.addReply({ id: "older", text, cwd: "/", agent: "claude" }), text);
+  await expect.poll(ids).toEqual(["older"]);
+  // The same text again, as a newer reply: it wins the rows, as the matcher gives them.
+  await page.evaluate((text) => window.t.swap.addReply({ id: "newer", text, cwd: "/", agent: "claude" }), text);
+  await expect.poll(ids).toEqual(["newer"]);
+});

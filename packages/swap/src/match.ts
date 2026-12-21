@@ -22,9 +22,9 @@ const SCREEN_SHORTFALL = 40;
 /**
  * Every block on screen that could be the reply, top to bottom: a start row
  * and the indented (or wrapped) rows under it, up to the next row at the
- * left edge, whose letters and digits begin with the reply's key
- * and reach its tail, within a window around the reply's length. A short
- * reply must match exactly.
+ * left edge, whose letters and digits begin with the reply's key, show its
+ * probes in order and reach its tail, within a window around the reply's
+ * length. A short reply must match exactly.
  */
 export function findHits(lines: Lines, w: Wanted, from = 0): Hit[] {
   const rows = cached(lines);
@@ -123,7 +123,10 @@ function hitAt(lines: Rows, w: Wanted, i: number): Hit | undefined {
     if (!keyed) return undefined;
     const done = short
       ? acc === w.full
-      : acc.length >= w.key.length && acc.endsWith(w.tail) && acc.length + SCREEN_SHORTFALL >= w.full.length;
+      : acc.length >= w.key.length &&
+        acc.endsWith(w.tail) &&
+        acc.length + SCREEN_SHORTFALL >= w.full.length &&
+        inOrder(acc, w.probes);
     if (done) return { start: i, end: bordersAfter(lines, j) };
     if (short && acc.length >= w.full.length) return undefined;
     if (++j >= lines.length) return undefined;
@@ -133,6 +136,17 @@ function hitAt(lines: Rows, w: Wanted, i: number): Hit | undefined {
     acc += lines.alnum(j);
     if (acc.length > 2 * w.full.length + 200) return undefined;
   }
+}
+
+/** Whether each of `probes` is in `text`, each after the one before. */
+function inOrder(text: string, probes: string[]): boolean {
+  let at = 0;
+  for (const p of probes) {
+    const i = text.indexOf(p, at);
+    if (i < 0) return false;
+    at = i + p.length;
+  }
+  return true;
 }
 
 /**

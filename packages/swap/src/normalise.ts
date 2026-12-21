@@ -2,6 +2,10 @@ import { Lexer, type Token } from "marked";
 
 export const KEY_LEN = 40;
 export const TAIL_LEN = 20;
+/** How long each of a long reply's probes is. */
+export const PROBE_LEN = 12;
+/** Where a long reply's probes are taken from, as parts of its length. */
+const PROBES_AT = [0.2, 0.4, 0.6, 0.8];
 
 /** Letters and digits only, lower-cased and joined: what both a reply and the screen are compared by. */
 export function alnum(s: string): string {
@@ -70,9 +74,21 @@ export interface Wanted {
   tail: string;
   /** alnum(visibleText(text)) */
   full: string;
+  /**
+   * Pieces of a long reply's middle, in order, that the screen must show
+   * too: two replies from one template share the key and the tail.
+   */
+  probes: string[];
 }
 
 export function wanted(text: string): Wanted {
   const full = alnum(visibleText(text));
-  return { key: full.slice(0, KEY_LEN), tail: full.slice(-TAIL_LEN), full };
+  const probes =
+    full.length > KEY_LEN + TAIL_LEN
+      ? PROBES_AT.map((at) => {
+          const start = Math.min(Math.max(0, Math.round(full.length * at) - PROBE_LEN / 2), full.length - PROBE_LEN);
+          return full.slice(start, start + PROBE_LEN);
+        })
+      : [];
+  return { key: full.slice(0, KEY_LEN), tail: full.slice(-TAIL_LEN), full, probes };
 }

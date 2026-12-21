@@ -132,15 +132,18 @@ export function attach(term: Terminal, opts: SwapOptions): SwapHandle {
     if (all.some((e) => !e.cover)) {
       // Covered replies take part, so that an older reply's hit can't take a newer one's rows.
       const hits = assign(linesOf(b), all.map((e) => ({ id: e.reply.id, w: e.w })), from);
-      const taken: Hit[] = [];
-      for (const e of all) {
-        if (e.cover?.buffer === b.type) taken.push({ start: e.cover.marker.line, end: e.cover.marker.line + e.cover.rows - 1 });
-      }
-      for (const e of all) {
+      const rowsOf = (c: Cover): Hit => ({ start: c.marker.line, end: c.marker.line + c.rows - 1 });
+      const meets = (a: Hit, h: Hit) => a.start <= h.end && h.start <= a.end;
+      // Newest first, as `assign` gives the rows: a newer reply's hit takes
+      // them from an older reply's cover, never from a newer one's.
+      for (let k = all.length - 1; k >= 0; k--) {
+        const e = all[k];
         const hit = e.cover ? undefined : hits.get(e.reply.id);
-        if (!hit || taken.some((t) => hit.start <= t.end && t.start <= hit.end)) continue;
+        if (!hit) continue;
+        const over = all.filter((o) => o !== e && o.cover?.buffer === b.type && meets(rowsOf(o.cover), hit));
+        if (over.some((o) => all.indexOf(o) > k)) continue;
+        for (const o of over) drop(o, `${short(e.reply)} is newer and has these rows`);
         place(e, hit);
-        taken.push(hit);
       }
     }
 
