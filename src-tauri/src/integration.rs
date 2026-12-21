@@ -31,11 +31,10 @@ fn zsh_file(name: &str, head: &str, middle: &str, tail: &str) -> String {
     )
 }
 
-/// `/etc/zshrc` runs before our `.zshrc` and derives HISTFILE (and, in
-/// Terminal, SHELL_SESSION_DIR) from our ZDOTDIR: point them at the user's.
+/// `/etc/zshrc` runs before our `.zshrc` and derives HISTFILE from our
+/// ZDOTDIR: point it at the user's.
 const ZSHRC_HEAD: &str = "\
-[[ \"${HISTFILE-}\" == \"$MDTERM_ZDOTDIR/.zsh_history\" ]] && HISTFILE=\"${MDTERM_USER_ZDOTDIR:-$HOME}/.zsh_history\"\n\
-[[ \"${SHELL_SESSION_DIR-}\" == \"$MDTERM_ZDOTDIR\"* ]] && SHELL_SESSION_DIR=\"${MDTERM_USER_ZDOTDIR:-$HOME}${SHELL_SESSION_DIR#\"$MDTERM_ZDOTDIR\"}\"\n";
+[[ \"${HISTFILE-}\" == \"$MDTERM_ZDOTDIR/.zsh_history\" ]] && HISTFILE=\"${MDTERM_USER_ZDOTDIR:-$HOME}/.zsh_history\"\n";
 
 const ZSHRC_MIDDLE: &str = "\
 if [[ \"${MDTERM_RENDER_CLAUDE-}\" == 1 ]]; then\n\
@@ -246,6 +245,31 @@ mod tests {
         let h = fs::canonicalize(home.path()).unwrap();
         let text = run_zsh(&h, &i, r#"echo "H=$HISTFILE.""#);
         assert!(text.contains(&format!("H={}/.zsh_history.", h.display())), "{text}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn zsh_started_from_terminal_keeps_no_session_of_terminals() {
+        let (_d, i) = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let h = fs::canonicalize(home.path()).unwrap();
+        let inherited = vec![
+            pair("HOME", &h.to_string_lossy()),
+            pair("PATH", "/usr/bin:/bin"),
+            pair("TERM_PROGRAM", "Apple_Terminal"),
+            pair("TERM_SESSION_ID", "w0t0p0:5A3F1C2E-0000-4000-8000-000000000000"),
+        ];
+        let extra = extra_env(&i, Path::new("/bin/zsh"), true, &inherited);
+        let mut cmd = Command::new("zsh");
+        cmd.args(["-l", "-i", "-c", "echo ok"]).env_clear().stdin(Stdio::null());
+        for (k, v) in crate::env::shell_env(inherited, &extra) {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!err.contains("shlock"), "{err}");
+        assert!(!i.zdotdir.join(".zsh_sessions").exists());
+        assert!(!h.join(".zsh_sessions").exists());
     }
 
     #[test]
