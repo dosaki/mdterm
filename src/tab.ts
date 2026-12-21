@@ -51,6 +51,8 @@ export class Tab {
   private id: number | undefined;
   private closed = false;
   private resizeObserver: ResizeObserver;
+  /** Stops following the system's appearance; the listener would keep the tab alive. */
+  private unfollowTheme: () => void;
 
   constructor(
     private events: TabEvents,
@@ -67,7 +69,7 @@ export class Tab {
     });
     this.term.loadAddon(this.fit);
     this.term.loadAddon(new ImageAddon());
-    onThemeChange((theme) => (this.term.options.theme = theme));
+    this.unfollowTheme = onThemeChange((theme) => (this.term.options.theme = theme));
     this.term.attachCustomKeyEventHandler((ev) => this.key(ev));
     this.term.onData((s) => this.send(encoder.encode(s)));
     this.term.onBinary((s) => this.send(Uint8Array.from(s, (c) => c.charCodeAt(0))));
@@ -158,6 +160,7 @@ export class Tab {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.unfollowTheme();
     this.resizeObserver.disconnect();
     this.swap?.dispose();
     if (this.id !== undefined) void closeTab(this.id);

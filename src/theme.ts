@@ -54,7 +54,13 @@ export function currentTheme(): ITheme {
   return query().matches ? DARK : LIGHT;
 }
 
-/** Calls `fn` with the new theme whenever the system's appearance changes. */
-export function onThemeChange(fn: (theme: ITheme) => void): void {
-  query().addEventListener("change", () => fn(currentTheme()));
+/**
+ * Calls `fn` with the new theme whenever the system's appearance changes,
+ * until the function it returns is called.
+ */
+export function onThemeChange(fn: (theme: ITheme) => void): () => void {
+  const q = query();
+  const changed = () => fn(currentTheme());
+  q.addEventListener("change", changed);
+  return () => q.removeEventListener("change", changed);
 }
