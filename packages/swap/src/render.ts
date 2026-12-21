@@ -85,7 +85,11 @@ export function renderMarkdown(text: string, reply: Reply, imageUrl: SwapOptions
       load.textContent = "Load image";
       load.title = alt ? `${alt} (${src})` : src;
       const url = src.startsWith("//") ? `https:${src}` : src;
-      load.addEventListener("click", () => load.replaceWith(image(url, alt)));
+      load.addEventListener("click", (e) => {
+        // Inside a link, this click loads the image and does not follow the link.
+        e.preventDefault();
+        load.replaceWith(image(url, alt));
+      });
       img.replaceWith(load);
       continue;
     }

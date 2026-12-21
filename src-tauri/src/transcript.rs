@@ -1,7 +1,5 @@
 //! Claude's replies, read from its JSONL transcripts.
 
-// Used by the agent loop (Task 9).
-#![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;

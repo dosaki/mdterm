@@ -6,8 +6,6 @@
 //! the start time is `/proc/<pid>/stat` field 22 (clock ticks since boot)
 //! divided by `sysconf(_SC_CLK_TCK)`, plus `btime` from `/proc/stat`. Reading another user's process fails and gives None.
 
-// Used by the agent loop (Task 9).
-#![allow(dead_code)]
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -67,6 +65,8 @@ pub fn parse_procargs2(buf: &[u8]) -> Option<(PathBuf, Vec<String>, Vec<(String,
 /// Field 22 (`starttime`, in clock ticks since boot) of a `/proc/<pid>/stat`
 /// line. `comm` (field 2) sits in parentheses and may hold spaces and
 /// parentheses, so the fields are counted after the last `)`.
+// Used by the Linux `proc_info` and by the tests.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_stat_starttime(line: &str) -> Option<u64> {
     let after = &line[line.rfind(')')? + 1..];
     // `after` starts at field 3 (state), so field 22 is index 19.

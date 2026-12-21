@@ -1,7 +1,5 @@
 //! Is this process Claude, and where are its transcripts.
 
-// Used by the agent loop (Task 9).
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 

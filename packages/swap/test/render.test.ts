@@ -38,6 +38,16 @@ describe("renderMarkdown", () => {
     expect(el.querySelector('img[src="https://e.x/p.png"]')).not.toBeNull();
   });
 
+  it("loading an image inside a link does not follow the link", () => {
+    const el = renderMarkdown("[![w](https://e.x/p.png)](https://e.x/page)", reply, () => null);
+    const a = el.querySelector("a")!;
+    let followed = true;
+    a.addEventListener("click", (e) => (followed = !e.defaultPrevented));
+    el.querySelector<HTMLButtonElement>("button.swap-load-img")!.click();
+    expect(followed).toBe(false);
+    expect(a.querySelector('img[src="https://e.x/p.png"]')).not.toBeNull();
+  });
+
   it("highlights code", () => {
     const el = renderMarkdown("```ts\nconst x: number = 1;\n```", reply, () => null);
     expect(el.querySelector("pre code .hljs-keyword")).not.toBeNull();

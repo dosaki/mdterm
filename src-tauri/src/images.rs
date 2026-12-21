@@ -1,7 +1,5 @@
 //! The images that replies name, served to the page as `mdimg://`.
 
-// Parts are used only by the agent loop (Task 9).
-#![allow(dead_code)]
 
 use std::collections::HashSet;
 use std::os::unix::fs::OpenOptionsExt;

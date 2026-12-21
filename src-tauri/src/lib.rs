@@ -57,6 +57,13 @@ fn tab_open(
         cmd.env(k, v);
     }
     let tab = tabs::spawn(cmd, rows, cols, move |f| {
+        // A reply's images may be served once the reply is sent, not before.
+        if let TabFrame::Reply { reply } = &f {
+            use tauri::Manager;
+            if let Ok(mut allowed) = app.state::<Mutex<images::Allowed>>().lock() {
+                allowed.add_reply(reply);
+            }
+        }
         let _ = on_frame.send(f);
     })
     .map_err(|e| e.to_string())?;
@@ -84,15 +91,40 @@ fn tab_close(tabs: State<Tabs>, id: u32) {
     }
 }
 
+/// The menu item for the "Render Claude replies" setting.
+#[cfg(target_os = "macos")]
+const RENDER_CLAUDE: &str = "render-claude";
+
+/// Flips "Render Claude replies", saves it and sets the item's tick to match.
+/// It applies to tabs opened from now on.
+#[cfg(target_os = "macos")]
+fn toggle_render(app: &tauri::AppHandle) {
+    let mut s = settings::load(app);
+    s.render_claude = !s.render_claude;
+    let on = s.render_claude;
+    if let Err(e) = settings::settings_set(app.clone(), s) {
+        eprintln!("mdterm: settings not saved: {e}");
+    }
+    let item = app.menu().and_then(|m| m.get(RENDER_CLAUDE)).or_else(|| {
+        app.menu()?.items().ok()?.iter().find_map(|i| i.as_submenu()?.get(RENDER_CLAUDE))
+    });
+    if let Some(check) = item.as_ref().and_then(|i| i.as_check_menuitem()) {
+        let _ = check.set_checked(on);
+    }
+}
+
 /// The macOS menu bar. Edit's Copy and Paste are our own items, not the
 /// predefined ones: those copy the page's selection, and xterm keeps its own.
 /// They tell the window (a "menu" event) and the window does the work.
 #[cfg(target_os = "macos")]
 fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{MenuItem, PredefinedMenuItem, SubmenuBuilder};
+    use tauri::menu::{CheckMenuItem, MenuItem, PredefinedMenuItem, SubmenuBuilder};
     let copy = MenuItem::with_id(app, "copy", "Copy", true, Some("CmdOrCtrl+C"))?;
     let paste = MenuItem::with_id(app, "paste", "Paste", true, Some("CmdOrCtrl+V"))?;
+    let render = CheckMenuItem::with_id(app, RENDER_CLAUDE, "Render Claude replies", true, settings::load(app).render_claude, None::<&str>)?;
     let app_menu = SubmenuBuilder::new(app, "mdterm")
+        .item(&render)
+        .separator()
         .item(&PredefinedMenuItem::hide(app, None)?)
         .item(&PredefinedMenuItem::hide_others(app, None)?)
         .separator()
@@ -107,13 +139,19 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> 
 }
 
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_clipboard_manager::init());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init());
     #[cfg(target_os = "macos")]
     let builder = builder
         .menu(|app| menu(app))
         .on_menu_event(|app, event| {
             use tauri::Emitter;
-            let _ = app.emit("menu", event.id().0.clone());
+            if event.id() == RENDER_CLAUDE {
+                toggle_render(app);
+            } else {
+                let _ = app.emit("menu", event.id().0.clone());
+            }
         });
     builder
         .manage(Tabs::default())
