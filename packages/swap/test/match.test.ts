@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import { alnum, wanted } from "../src/normalise";
+import { START, assign, findHits, linesOf, type Lines } from "../src/match";
+import { replay } from "./replay";
+
+const fixture = (name: string) => new URL(`./fixtures/${name}.jsonl`, import.meta.url).pathname;
+
+async function load(name: string, until?: number) {
+  const { term, replies } = await replay(fixture(name), { until });
+  const lines = linesOf(term.buffer.active);
+  const ws = replies.map((r) => ({ id: r.id, text: r.text, w: wanted(r.text) }));
+  return { term, lines, ws, hits: assign(lines, ws) };
+}
+
+function hitOf(hits: Map<string, { start: number; end: number }>, prefix: string) {
+  for (const [id, hit] of hits) if (id.startsWith(prefix)) return hit;
+  return undefined;
+}
+
+function synthetic(rows: string[]): Lines {
+  return { length: rows.length, text: (i) => rows[i] ?? "", wrapped: () => false };
+}
+
+describe("default mode", () => {
+  it("finds every reply in default mode", async () => {
+    const { lines, ws, hits } = await load("default-mode-tools");
+    for (const prefix of ["eff47cb4", "92f0d2e3", "a27b6569", "c16cebf6"]) {
+      const hit = hitOf(hits, prefix);
+      expect(hit, prefix).toBeDefined();
+      expect(lines.text(hit!.start)).toMatch(START);
+      const w = ws.find((r) => r.id.startsWith(prefix))!.w;
+      let last = hit!.end; // the last row with text: a table's border may follow it
+      while (alnum(lines.text(last)) === "") last--;
+      expect(alnum(lines.text(last)).endsWith(w.tail), prefix).toBe(true);
+    }
+  });
+
+  it("heights match the spike", async () => {
+    const { hits } = await load("default-mode-tools");
+    const height = (prefix: string) => {
+      const hit = hitOf(hits, prefix)!;
+      return hit.end - hit.start + 1;
+    };
+    expect(height("eff47cb4")).toBe(22);
+    expect(height("92f0d2e3")).toBe(48);
+    expect(height("c16cebf6")).toBe(15);
+    expect(height("a27b6569")).toBe(1);
+  });
+
+  it("before Claude's redraw, the list reply has the spike's height", async () => {
+    const { hits } = await load("default-mode-tools", 20000);
+    const hit = hitOf(hits, "92f0d2e3")!;
+    expect(hit.end - hit.start + 1).toBe(41);
+  });
+
+  it("a tool line stays outside the reply before it", async () => {
+    const { lines, hits } = await load("default-mode-tools");
+    const hit = hitOf(hits, "a27b6569")!;
+    const after = lines.text(hit.end + 1);
+    expect(after.trim() === "" || START.test(after)).toBe(true);
+    for (let i = hit.start; i <= hit.end; i++) expect(lines.text(i)).not.toContain("Listed");
+  });
+
+  it("never covers when the tail is missing", async () => {
+    const { lines, ws } = await load("default-mode-tools");
+    const text = ws.find((r) => r.id.startsWith("92f0d2e3"))!.text + " Zebras are secretly purple.";
+    expect(findHits(lines, wanted(text))).toEqual([]);
+    expect(assign(lines, [{ id: "zebras", w: wanted(text) }]).size).toBe(0);
+  });
+});
+
+describe("full screen and resizes", () => {
+  it("after a resize the replies are found at the new width", async () => {
+    const { term, hits } = await load("fullscreen-then-default-resize", 113000);
+    expect(term.cols).toBe(84);
+    expect(hitOf(hits, "eff47cb4")).toBeDefined();
+    expect(hitOf(hits, "92f0d2e3")).toBeDefined();
+  });
+
+  it("full screen: a reply whose first line is visible is found", async () => {
+    const { term, hits } = await load("fullscreen-then-default-resize", 12000);
+    expect(term.buffer.active.type).toBe("alternate");
+    expect(hitOf(hits, "eff47cb4")).toBeDefined();
+  });
+});
+
+describe("which rows a reply gets", () => {
+  it("replies from other sessions are not found", async () => {
+    const { hits } = await load("unrelated-replies");
+    expect(hits.size).toBe(0);
+  });
+
+  it("duplicate replies claim different rows", () => {
+    const lines = synthetic(["⏺ Done.", "", "> next", "", "⏺ Done."]);
+    const hits = assign(lines, [
+      { id: "a", w: wanted("Done.") },
+      { id: "b", w: wanted("Done.") },
+    ]);
+    expect(hits.get("b")).toEqual({ start: 4, end: 4 });
+    expect(hits.get("a")).toEqual({ start: 0, end: 0 });
+  });
+
+  it("a table's bottom border belongs to the reply", () => {
+    const lines = synthetic([
+      "⏺ Two fruits:",
+      "  ┌───────┬────────┐",
+      "  │ Apple │ Red    │",
+      "  │ Lime  │ Green  │",
+      "  └───────┴────────┘",
+      "",
+      "> next",
+    ]);
+    const w = wanted("Two fruits:\n\n| | |\n|-|-|\n| Apple | Red |\n| Lime | Green |");
+    expect(assign(lines, [{ id: "r", w }]).get("r")).toEqual({ start: 0, end: 4 });
+  });
+
+  it("the last copy wins", () => {
+    const lines = synthetic([
+      "⏺ The build passed and the release",
+      "  notes are up to date.",
+      "",
+      "> ctrl+o",
+      "",
+      "⏺ The build passed and the release",
+      "  notes are up to date.",
+    ]);
+    const w = wanted("The build passed and the release notes are up to date.");
+    expect(assign(lines, [{ id: "r", w }]).get("r")).toEqual({ start: 5, end: 6 });
+  });
+});

@@ -6,6 +6,14 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "scripts": {
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "marked": "^18.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@xterm/headless": "^6.0.0",
+    "vitest": "^5.1.2"
   }
 }
