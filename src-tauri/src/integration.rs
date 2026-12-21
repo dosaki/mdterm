@@ -36,9 +36,17 @@ fn zsh_file(name: &str, head: &str, middle: &str, tail: &str) -> String {
 const ZSHRC_HEAD: &str = "\
 [[ \"${HISTFILE-}\" == \"$MDTERM_ZDOTDIR/.zsh_history\" ]] && HISTFILE=\"${MDTERM_USER_ZDOTDIR:-$HOME}/.zsh_history\"\n";
 
+/// Defines our `claude`, unless it is defined already (our `.zshrc` sourced
+/// twice). A `claude` function from the user's files is kept as
+/// `_mdterm_user_claude` (`functions -c` needs zsh 5.8) and ours calls it.
 const ZSHRC_MIDDLE: &str = "\
-if [[ \"${MDTERM_RENDER_CLAUDE-}\" == 1 ]]; then\n\
-  function claude { command claude --settings '{\"tui\":\"default\"}' \"$@\" }\n\
+if [[ \"${MDTERM_RENDER_CLAUDE-}\" == 1 && \"${functions[claude]-}\" != *'\"tui\"'* ]]; then\n\
+  if (( ${+functions[claude]} )); then\n\
+    functions -c claude _mdterm_user_claude 2>/dev/null || eval \"_mdterm_user_claude() { ${functions[claude]} }\"\n\
+    function claude { _mdterm_user_claude --settings '{\"tui\":\"default\"}' \"$@\" }\n\
+  else\n\
+    function claude { command claude --settings '{\"tui\":\"default\"}' \"$@\" }\n\
+  fi\n\
 fi\n";
 
 const ZLOGIN_TAIL: &str = "\
@@ -221,6 +229,27 @@ mod tests {
         assert!(text.contains("Z=."), "{text}");
         let order = fs::read_to_string(h.join("order")).unwrap();
         assert_eq!(order.lines().collect::<Vec<_>>(), vec!["ENV:", "PROFILE", "RC", "LOGIN"].iter().map(|l| if *l == "ENV:" { format!("ENV:{}", h.display()) } else { l.to_string() }).collect::<Vec<_>>(), "{order}");
+    }
+
+    #[test]
+    fn zsh_keeps_a_claude_function_the_users_files_define() {
+        if !have("zsh") {
+            eprintln!("skipped: zsh is not installed");
+            return;
+        }
+        let (_d, i) = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        fs::create_dir(h.join("bin")).unwrap();
+        fake_claude(&h.join("bin/claude"));
+        fs::write(
+            h.join(".zshrc"),
+            "export PATH=\"$HOME/bin:$PATH\"\nclaude() { command claude --user \"$@\"; }\n",
+        )
+        .unwrap();
+        let text = run_zsh(h, &i, "claude a");
+        // The user's function puts its own options first, then ours: both come before the prompt.
+        assert!(text.contains("OUT:|--user --settings {\"tui\":\"default\"} a"), "{text}");
     }
 
     fn run_zsh(home: &Path, i: &Integration, script: &str) -> String {
