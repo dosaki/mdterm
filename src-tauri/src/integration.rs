@@ -15,11 +15,14 @@ pub struct Integration {
     pub shim_dir: PathBuf,
 }
 
-/// One of our zsh files: runs the user's file of the same name from the
-/// user's own ZDOTDIR (or `$HOME`), then points ZDOTDIR back at ours.
-fn zsh_file(name: &str, middle: &str, tail: &str) -> String {
+/// One of our zsh files: runs `head`, then the user's file of the same name
+/// from the user's own ZDOTDIR (or `$HOME`), then `middle`, then points
+/// ZDOTDIR back at ours and runs `tail`. Every variable that may be unset
+/// uses the `${VAR-}` form, so a user's `setopt nounset` cannot break us.
+fn zsh_file(name: &str, head: &str, middle: &str, tail: &str) -> String {
     format!(
-        "ZDOTDIR=\"${{MDTERM_USER_ZDOTDIR:-$HOME}}\"\n\
+        "{head}\
+         ZDOTDIR=\"${{MDTERM_USER_ZDOTDIR:-$HOME}}\"\n\
          [[ -f \"$ZDOTDIR/{name}\" ]] && source \"$ZDOTDIR/{name}\"\n\
          MDTERM_USER_ZDOTDIR=\"$ZDOTDIR\"\n\
          {middle}\
@@ -28,15 +31,19 @@ fn zsh_file(name: &str, middle: &str, tail: &str) -> String {
     )
 }
 
+/// `/etc/zshrc` runs before our `.zshrc` and derives HISTFILE (and, in
+/// Terminal, SHELL_SESSION_DIR) from our ZDOTDIR: point them at the user's.
+const ZSHRC_HEAD: &str = "\
+[[ \"${HISTFILE-}\" == \"$MDTERM_ZDOTDIR/.zsh_history\" ]] && HISTFILE=\"${MDTERM_USER_ZDOTDIR:-$HOME}/.zsh_history\"\n\
+[[ \"${SHELL_SESSION_DIR-}\" == \"$MDTERM_ZDOTDIR\"* ]] && SHELL_SESSION_DIR=\"${MDTERM_USER_ZDOTDIR:-$HOME}${SHELL_SESSION_DIR#\"$MDTERM_ZDOTDIR\"}\"\n";
+
 const ZSHRC_MIDDLE: &str = "\
-[[ -z \"$HISTFILE\" ]] && HISTFILE=\"$ZDOTDIR/.zsh_history\"\n\
-if [[ \"$MDTERM_RENDER_CLAUDE\" == 1 ]]; then\n\
-  unalias claude 2>/dev/null\n\
+if [[ \"${MDTERM_RENDER_CLAUDE-}\" == 1 ]]; then\n\
   function claude { command claude --settings '{\"tui\":\"default\"}' \"$@\" }\n\
 fi\n";
 
 const ZLOGIN_TAIL: &str = "\
-if [[ \"$MDTERM_USER_ZDOTDIR_SET\" == 1 ]]; then ZDOTDIR=\"$MDTERM_USER_ZDOTDIR\"; else unset ZDOTDIR; fi\n";
+if [[ \"${MDTERM_USER_ZDOTDIR_SET-}\" == 1 || \"${MDTERM_USER_ZDOTDIR-}\" != \"$HOME\" ]]; then ZDOTDIR=\"$MDTERM_USER_ZDOTDIR\"; else unset ZDOTDIR; fi\n";
 
 const SHIM: &str = "#!/bin/sh\n\
 self=$(cd \"$(dirname \"$0\")\" && pwd)\n\
@@ -62,10 +69,10 @@ pub fn install(data_dir: &Path) -> io::Result<Integration> {
     let shim_dir = data_dir.join("shell").join("bin");
     fs::create_dir_all(&zdotdir)?;
     fs::create_dir_all(&shim_dir)?;
-    write_atomic(&zdotdir.join(".zshenv"), &zsh_file(".zshenv", "", ""), 0o644)?;
-    write_atomic(&zdotdir.join(".zprofile"), &zsh_file(".zprofile", "", ""), 0o644)?;
-    write_atomic(&zdotdir.join(".zshrc"), &zsh_file(".zshrc", ZSHRC_MIDDLE, ""), 0o644)?;
-    write_atomic(&zdotdir.join(".zlogin"), &zsh_file(".zlogin", "", ZLOGIN_TAIL), 0o644)?;
+    write_atomic(&zdotdir.join(".zshenv"), &zsh_file(".zshenv", "", "", ""), 0o644)?;
+    write_atomic(&zdotdir.join(".zprofile"), &zsh_file(".zprofile", "", "", ""), 0o644)?;
+    write_atomic(&zdotdir.join(".zshrc"), &zsh_file(".zshrc", ZSHRC_HEAD, ZSHRC_MIDDLE, ""), 0o644)?;
+    write_atomic(&zdotdir.join(".zlogin"), &zsh_file(".zlogin", "", "", ZLOGIN_TAIL), 0o644)?;
     write_atomic(&shim_dir.join("claude"), SHIM, 0o755)?;
     Ok(Integration { zdotdir, shim_dir })
 }
@@ -194,7 +201,7 @@ mod tests {
         fs::write(h.join(".zlogin"), "echo LOGIN >> \"$HOME/order\"\n").unwrap();
         fs::write(
             h.join(".zshrc"),
-            "echo RC >> \"$HOME/order\"\nexport PATH=\"$HOME/bin:$PATH\"\nalias claude-x='CLAUDE_CONFIG_DIR=/cfg claude'\nalias claude='echo alias-lost'\n",
+            "echo RC >> \"$HOME/order\"\nexport PATH=\"$HOME/bin:$PATH\"\nalias claude-x='CLAUDE_CONFIG_DIR=/cfg claude'\nalias claude='claude --model opus'\n",
         )
         .unwrap();
         let inherited = vec![pair("PATH", "/usr/bin:/bin")];
@@ -210,11 +217,58 @@ mod tests {
         }
         let out = cmd.output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        assert!(text.contains("OUT:|--settings {\"tui\":\"default\"} a b"), "{text}");
-        assert!(text.contains("OUT:/cfg|--settings {\"tui\":\"default\"} c"), "{text}");
+        assert!(text.contains("OUT:|--settings {\"tui\":\"default\"} --model opus a b"), "{text}");
+        assert!(text.contains("OUT:/cfg|--settings {\"tui\":\"default\"} --model opus c"), "{text}");
         assert!(text.contains("Z=."), "{text}");
         let order = fs::read_to_string(h.join("order")).unwrap();
         assert_eq!(order.lines().collect::<Vec<_>>(), vec!["ENV:", "PROFILE", "RC", "LOGIN"].iter().map(|l| if *l == "ENV:" { format!("ENV:{}", h.display()) } else { l.to_string() }).collect::<Vec<_>>(), "{order}");
+    }
+
+    fn run_zsh(home: &Path, i: &Integration, script: &str) -> String {
+        let extra = extra_env(i, Path::new("/bin/zsh"), true, &[pair("PATH", "/usr/bin:/bin")]);
+        let mut cmd = Command::new("zsh");
+        cmd.args(["-l", "-i", "-c", script])
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::null());
+        for (k, v) in &extra {
+            cmd.env(k, v);
+        }
+        String::from_utf8_lossy(&cmd.output().unwrap().stdout).into_owned()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn zsh_history_stays_in_the_users_home() {
+        let (_d, i) = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let h = fs::canonicalize(home.path()).unwrap();
+        let text = run_zsh(&h, &i, r#"echo "H=$HISTFILE.""#);
+        assert!(text.contains(&format!("H={}/.zsh_history.", h.display())), "{text}");
+    }
+
+    #[test]
+    fn zsh_keeps_a_zdotdir_the_users_files_set() {
+        if !have("zsh") {
+            eprintln!("skipped: zsh is not installed");
+            return;
+        }
+        let (_d, i) = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let z = h.join(".config/zsh");
+        fs::create_dir_all(&z).unwrap();
+        fs::write(h.join(".zshenv"), "export ZDOTDIR=$HOME/.config/zsh\n").unwrap();
+        for f in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
+            let mut body = fs::read_to_string(z.join(f)).unwrap_or_default();
+            body.push_str(&format!("echo {f} >> \"$HOME/order\"\n"));
+            fs::write(z.join(f), body).unwrap();
+        }
+        let text = run_zsh(h, &i, r#"echo "Z=$ZDOTDIR.""#);
+        assert!(text.contains(&format!("Z={}.", z.display())), "{text}");
+        let order = fs::read_to_string(h.join("order")).unwrap();
+        assert_eq!(order.lines().collect::<Vec<_>>(), [".zprofile", ".zshrc", ".zlogin"], "{order}");
     }
 
     #[test]
