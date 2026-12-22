@@ -1,6 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { AppAction } from "./keys";
+import { updateCheck, updateInstall } from "./backend";
+import { UpdateButton } from "./updateButton";
 import { Tab } from "./tab";
 
 type Entry = { tab: Tab; button: HTMLButtonElement; label: HTMLSpanElement; badge: HTMLSpanElement };
@@ -13,6 +15,7 @@ export class Tabs {
   private strip = document.createElement("div");
   private panes = document.createElement("div");
   private count = 0;
+  private update = new UpdateButton(updateCheck, updateInstall);
 
   constructor(root: HTMLElement) {
     this.bar.className = "tab-bar";
@@ -23,12 +26,17 @@ export class Tabs {
     add.textContent = "+";
     add.title = "New tab";
     add.addEventListener("click", () => this.open());
-    this.bar.append(this.strip, add);
+    this.bar.append(this.strip, add, this.update.button);
     root.append(this.bar, this.panes);
     void listen<string>("menu", (e) => {
       if (e.payload === "copy") this.current?.tab.copy();
       else if (e.payload === "paste") this.current?.tab.paste();
     });
+  }
+
+  /** Checks for a newer version now and every 6 hours; a failure shows nothing. */
+  watchUpdates(): void {
+    this.update.watch();
   }
 
   /** Opens a tab in the current tab's folder (`$HOME` when it is not known). */

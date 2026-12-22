@@ -48,3 +48,17 @@ export function getSettings(): Promise<Settings> {
 export function setSettings(settings: Settings): Promise<void> {
   return invoke("settings_set", { settings });
 }
+
+/** The newer version's number, or null (also when the check fails: it only logs). */
+export async function updateCheck(): Promise<string | null> {
+  try {
+    return await invoke<string | null>("update_check");
+  } catch {
+    return null;
+  }
+}
+
+/** Installs the update the last check found and restarts the app. */
+export function updateInstall(): Promise<void> {
+  return invoke<void>("update_install");
+}
