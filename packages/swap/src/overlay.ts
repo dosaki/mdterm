@@ -1,6 +1,7 @@
 import type { Terminal } from "@xterm/xterm";
 import type { Reply, SwapOptions } from "./index";
 import { renderMarkdown } from "./render";
+import { strayKey } from "./stray";
 
 /** One cover: a reply's rendered Markdown, laid over the rows Claude printed it on. */
 export class Block {
@@ -66,6 +67,10 @@ export class Overlay {
     // selection, or report it to the program); a block's clicks and
     // selections are the block's own.
     this.layer.addEventListener("mousedown", (e) => e.stopPropagation());
+    // Selecting text in a block moves the focus off the terminal, and
+    // focusing it would drop the selection; the first key gives it back.
+    // On the document, a pop-over's Esc (on the window) comes first.
+    document.addEventListener("keydown", this.strayKey, true);
   }
 
   rowH(): number {
@@ -133,9 +138,27 @@ export class Overlay {
   }
 
   dispose(): void {
+    document.removeEventListener("keydown", this.strayKey, true);
     this.pop?.close();
     this.layer.remove();
   }
+
+  private readonly strayKey = (e: KeyboardEvent): void => {
+    const sel = window.getSelection();
+    const focused = document.activeElement;
+    if (this.pop || this.raw || !sel || sel.isCollapsed) return;
+    if (focused && focused !== document.body) return;
+    if (!this.layer.contains(sel.anchorNode) || !this.layer.contains(sel.focusNode)) return;
+    if (this.opts.appKey?.(e)) return;
+    const what = strayKey(e);
+    if (what === "ignore") return;
+    this.term.focus();
+    if (what === "forward") {
+      e.preventDefault();
+      e.stopPropagation();
+      this.term.textarea?.dispatchEvent(new KeyboardEvent("keydown", e));
+    }
+  };
 
   private remeasure(block: Block): void {
     block.measuredAt = -1;

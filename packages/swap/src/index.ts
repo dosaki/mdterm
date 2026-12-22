@@ -21,6 +21,12 @@ export interface SwapOptions {
   onLog?(line: string): void;
   /** How many covers are showing, for the badge. */
   onCount?(rendered: number): void;
+  /**
+   * Runs one of the app's own shortcuts pressed while text is selected in a
+   * cover (the terminal has no focus then); true when it was one, and the
+   * selection stays.
+   */
+  appKey?(ev: KeyboardEvent): boolean;
 }
 
 export interface SwapHandle {

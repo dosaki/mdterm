@@ -35,7 +35,15 @@ const term = new Terminal({
 term.open(document.getElementById("term")!);
 
 const replies: Reply[] = [];
-const swap = attach(term, { imageUrl: (src) => (src.startsWith("/") ? TALL_IMAGE : null) });
+const swap = attach(term, {
+  imageUrl: (src) => (src.startsWith("/") ? TALL_IMAGE : null),
+  // Copy, as the app binds it off macOS.
+  appKey: (ev) => {
+    if (!(ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "c")) return false;
+    window.t.copied = window.getSelection()?.toString() ?? "";
+    return true;
+  },
+});
 
 async function replay(): Promise<void> {
   for (const e of events) {
@@ -61,6 +69,10 @@ declare global {
       rowH(): number;
       /** Renders `text` into the page, as a cover would, with every local image shown as its alt text. */
       render(text: string): void;
+      /** What the page's Copy shortcut copied. */
+      copied?: string;
+      /** What the terminal sent to the program, while a test records it. */
+      sent?: string;
     };
   }
 }
