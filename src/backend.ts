@@ -1,10 +1,12 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Reply } from "@mdterm/swap";
 
 /** What a tab streams to the window, bytes as base64. */
 export type TabFrame =
   | { kind: "output"; data: string }
   | { kind: "exit" }
-  | { kind: "agent"; agent: string | null; cwd: string | null };
+  | { kind: "agent"; agent: string | null; cwd: string | null }
+  | { kind: "reply"; reply: Reply };
 
 export type Settings = { renderClaude: boolean };
 

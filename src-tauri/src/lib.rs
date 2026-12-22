@@ -1,6 +1,11 @@
+mod agent;
 mod env;
+mod images;
+mod integration;
+mod procinfo;
 mod settings;
 mod tabs;
+mod transcript;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -26,9 +31,11 @@ impl Tabs {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tab_open(
+    app: tauri::AppHandle,
     tabs: State<Tabs>,
+    integration: State<Option<integration::Integration>>,
     cwd: Option<String>,
     rows: u16,
     cols: u16,
@@ -36,14 +43,27 @@ fn tab_open(
 ) -> Result<u32, String> {
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-    let mut cmd = CommandBuilder::new(shell);
+    let mut cmd = CommandBuilder::new(&shell);
     cmd.arg("-l");
     cmd.cwd(cwd.filter(|c| std::path::Path::new(c).is_dir()).unwrap_or(home));
     cmd.env_clear();
-    for (k, v) in env::shell_env(std::env::vars().collect(), &[]) {
+    let inherited: Vec<(String, String)> = std::env::vars().collect();
+    let render = settings::load(&app).render_claude;
+    let extra = match integration.inner() {
+        Some(i) => integration::extra_env(i, std::path::Path::new(&shell), render, &inherited),
+        None => Vec::new(),
+    };
+    for (k, v) in env::shell_env(inherited, &extra) {
         cmd.env(k, v);
     }
     let tab = tabs::spawn(cmd, rows, cols, move |f| {
+        // A reply's images may be served once the reply is sent, not before.
+        if let TabFrame::Reply { reply } = &f {
+            use tauri::Manager;
+            if let Ok(mut allowed) = app.state::<Mutex<images::Allowed>>().lock() {
+                allowed.add_reply(reply);
+            }
+        }
         let _ = on_frame.send(f);
     })
     .map_err(|e| e.to_string())?;
@@ -52,6 +72,9 @@ fn tab_open(
     Ok(id)
 }
 
+/// Queues `data` (base64) for the tab and returns at once. It stays on the
+/// main thread, which runs commands in the order they come, so keystrokes
+/// keep their order.
 #[tauri::command]
 fn tab_write(tabs: State<Tabs>, id: u32, data: String) -> Result<(), String> {
     let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
@@ -64,10 +87,35 @@ fn tab_resize(tabs: State<Tabs>, id: u32, rows: u16, cols: u16) -> Result<(), St
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tab_close(tabs: State<Tabs>, id: u32) {
-    if let Some(tab) = tabs.open.lock().unwrap().remove(&id) {
+    // Out of the map first: `close` can take a while, and the map's lock
+    // must not be held through it.
+    let tab = tabs.open.lock().unwrap().remove(&id);
+    if let Some(tab) = tab {
         tab.close();
+    }
+}
+
+/// The menu item for the "Render Claude replies" setting.
+#[cfg(target_os = "macos")]
+const RENDER_CLAUDE: &str = "render-claude";
+
+/// Flips "Render Claude replies", saves it and sets the item's tick to match.
+/// It applies to tabs opened from now on.
+#[cfg(target_os = "macos")]
+fn toggle_render(app: &tauri::AppHandle) {
+    let mut s = settings::load(app);
+    s.render_claude = !s.render_claude;
+    let on = s.render_claude;
+    if let Err(e) = settings::settings_set(app.clone(), s) {
+        eprintln!("mdterm: settings not saved: {e}");
+    }
+    let item = app.menu().and_then(|m| m.get(RENDER_CLAUDE)).or_else(|| {
+        app.menu()?.items().ok()?.iter().find_map(|i| i.as_submenu()?.get(RENDER_CLAUDE))
+    });
+    if let Some(check) = item.as_ref().and_then(|i| i.as_check_menuitem()) {
+        let _ = check.set_checked(on);
     }
 }
 
@@ -76,10 +124,13 @@ fn tab_close(tabs: State<Tabs>, id: u32) {
 /// They tell the window (a "menu" event) and the window does the work.
 #[cfg(target_os = "macos")]
 fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{MenuItem, PredefinedMenuItem, SubmenuBuilder};
+    use tauri::menu::{CheckMenuItem, MenuItem, PredefinedMenuItem, SubmenuBuilder};
     let copy = MenuItem::with_id(app, "copy", "Copy", true, Some("CmdOrCtrl+C"))?;
     let paste = MenuItem::with_id(app, "paste", "Paste", true, Some("CmdOrCtrl+V"))?;
+    let render = CheckMenuItem::with_id(app, RENDER_CLAUDE, "Render Claude replies", true, settings::load(app).render_claude, None::<&str>)?;
     let app_menu = SubmenuBuilder::new(app, "mdterm")
+        .item(&render)
+        .separator()
         .item(&PredefinedMenuItem::hide(app, None)?)
         .item(&PredefinedMenuItem::hide_others(app, None)?)
         .separator()
@@ -94,16 +145,47 @@ fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> 
 }
 
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_clipboard_manager::init());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init());
     #[cfg(target_os = "macos")]
     let builder = builder
         .menu(|app| menu(app))
         .on_menu_event(|app, event| {
             use tauri::Emitter;
-            let _ = app.emit("menu", event.id().0.clone());
+            if event.id() == RENDER_CLAUDE {
+                toggle_render(app);
+            } else {
+                let _ = app.emit("menu", event.id().0.clone());
+            }
         });
     builder
         .manage(Tabs::default())
+        .setup(|app| {
+            use tauri::Manager;
+            // A failure leaves tabs plain (Claude not forced into default mode).
+            let installed = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| e.to_string())
+                .and_then(|d| integration::install(&d).map_err(|e| e.to_string()));
+            if let Err(e) = &installed {
+                eprintln!("mdterm: shell integration not installed: {e}");
+            }
+            app.manage(installed.ok());
+            Ok(())
+        })
+        .manage(Mutex::new(images::Allowed::default()))
+        .register_asynchronous_uri_scheme_protocol("mdimg", |ctx, request, responder| {
+            use tauri::Manager;
+            // Off the main thread: a slow file must not stall the window.
+            let app = ctx.app_handle().clone();
+            let uri = request.uri().clone();
+            std::thread::spawn(move || {
+                let allowed = app.state::<Mutex<images::Allowed>>();
+                responder.respond(images::respond(&allowed, &uri));
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             tab_open,
             tab_write,

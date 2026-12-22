@@ -1,10 +1,10 @@
 name: CI
 
-# Every pull request to main: the checks, then a build on Linux and macOS,
-# so a merge is known to build. Nothing is signed or published.
+# Every pull request, whatever branch it goes into (a stacked one too): the
+# checks, then a build on Linux and macOS, so a merge is known to build.
+# Nothing is signed or published.
 on:
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read

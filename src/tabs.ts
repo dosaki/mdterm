@@ -39,6 +39,7 @@ export class Tabs {
         onAction: (a) => this.action(a),
         onExit: () => this.close(entry),
         onTitle: (t) => this.setLabel(entry, t),
+        onBadge: () => this.badge(entry),
       },
       this.current?.tab.cwd,
     );
@@ -59,12 +60,12 @@ export class Tabs {
     this.select(entry);
   }
 
-  /** Sets the "N rendered" badge on a tab; 0 hides it. */
-  setBadge(tab: Tab, rendered: number): void {
-    const entry = this.entries.find((e) => e.tab === tab);
-    if (!entry) return;
-    entry.badge.hidden = rendered === 0;
-    entry.badge.textContent = `${rendered} rendered`;
+  /** The tab's badge: "raw" in raw view, else "N rendered", hidden at 0. */
+  private badge(entry: Entry): void {
+    const { raw, rendered } = entry.tab;
+    const text = raw ? "raw" : rendered > 0 ? `${rendered} rendered` : "";
+    entry.badge.hidden = text === "";
+    entry.badge.textContent = text;
   }
 
   private setLabel(entry: Entry, title: string): void {
@@ -98,10 +99,11 @@ export class Tabs {
     if (a === "newTab") this.open();
     else if (a === "closeTab") {
       if (this.current) this.close(this.current);
+    } else if (a === "rawView") {
+      this.current?.tab.toggleRaw();
     } else if (typeof a === "object") {
       const target = this.entries[a.tab];
       if (target) this.select(target);
     }
-    // "rawView" belongs to the swap, added with it.
   }
 }
