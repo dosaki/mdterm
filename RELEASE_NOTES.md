@@ -1,3 +1,9 @@
+# 0.3.1
+
+## Fixed
+
+- After you select text in a formatted reply, typing goes straight to the program again; it no longer waits for a click on the terminal.
+
 # 0.3.0
 
 ## New
