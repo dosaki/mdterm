@@ -109,6 +109,79 @@ test("expand and Esc", async ({ page }) => {
   await expect(page.locator(".swap-pop")).toHaveCount(0);
 });
 
+/** Selects text in the first paragraph of a cover by dragging, as a person would. */
+async function selectInCover(page: Page): Promise<string> {
+  const box = (await page.locator(".swap-block p").first().boundingBox())!;
+  await page.mouse.move(box.x + 2, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + 5, { steps: 5 });
+  await page.mouse.up();
+  const selected = await page.evaluate(() => window.getSelection()!.toString());
+  expect(selected).not.toBe("");
+  return selected;
+}
+
+/** Records what the terminal sends to the program from now on. */
+async function recordInput(page: Page): Promise<() => Promise<string>> {
+  await page.evaluate(() => {
+    window.t.sent = "";
+    window.t.term.onData((d) => (window.t.sent += d));
+  });
+  return () => page.evaluate(() => window.t.sent ?? "");
+}
+
+test("the first key after selecting text in a cover goes to the program", async ({ page }) => {
+  await load(page);
+  const sent = await recordInput(page);
+  // Each key once, then a plain letter: the key is neither lost nor sent twice.
+  const keys: [string, string][] = [
+    ["a", "a"],
+    ["Shift+A", "A"],
+    ["Space", " "],
+    ["Enter", "\r"],
+    ["Escape", "\x1b"],
+    ["Tab", "\t"],
+    ["ArrowUp", "\x1b[A"],
+    ["Control+c", "\x03"],
+  ];
+  for (const [press, bytes] of keys) {
+    await selectInCover(page);
+    await page.evaluate(() => (window.t.sent = ""));
+    await page.keyboard.press(press);
+    await page.keyboard.type("z");
+    expect(await sent(), press).toBe(`${bytes}z`);
+  }
+});
+
+test("an app shortcut after selecting text in a cover keeps the selection", async ({ page }) => {
+  await load(page);
+  const sent = await recordInput(page);
+  const selected = await selectInCover(page);
+  // The test page's Copy is Ctrl+Shift+C, as off macOS.
+  await page.keyboard.press("Control+Shift+C");
+  expect(await page.evaluate(() => window.t.copied)).toBe(selected);
+  expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(selected);
+  await page.keyboard.press("Meta+a");
+  expect(await sent()).toBe("");
+});
+
+test("keys with a pop-over open never reach the program", async ({ page }) => {
+  await load(page);
+  await showReply(page, "eff47cb4");
+  await page.waitForSelector(".swap-block.swap-over");
+  const sent = await recordInput(page);
+  await page.locator(".swap-over .swap-expand").click();
+  const box = (await page.locator(".swap-pop p").first().boundingBox())!;
+  await page.mouse.move(box.x + 2, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + 5, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.press("a");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".swap-pop")).toHaveCount(0);
+  expect(await sent()).toBe("");
+});
+
 test("raw view hides covers", async ({ page }) => {
   await load(page);
   const visible = () => page.evaluate(() => window.t.blocks().filter((b) => b.getClientRects().length > 0).length);

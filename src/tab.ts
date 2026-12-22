@@ -108,6 +108,8 @@ export class Tab {
       this.swap = attach(this.term, {
         imageUrl,
         onLog: (line) => console.debug(`swap: ${line}`),
+        // The app's shortcuts still work while text is selected in a cover.
+        appKey: (ev) => !this.key(ev),
         onCount: (n) => {
           this.rendered = n;
           this.events.onBadge();
