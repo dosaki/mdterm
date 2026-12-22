@@ -1,0 +1,31 @@
+# 0.2.0
+
+## New
+
+- Claude's replies show formatted in the terminal: headings, tables, highlighted code, lists, links and pictures, in place of the plain text Claude prints.
+- Each tab shows how many of Claude's replies are formatted ("N rendered").
+- Cmd+Shift+R shows Claude's own text again, and pressing it again goes back to the formatted view.
+- A reply too long for its space scrolls inside, and Expand shows all of it.
+- A Copy button on a formatted reply copies Claude's Markdown.
+- When you resume a session with `claude --continue`, its earlier replies are formatted too.
+- Links in a reply open in your browser.
+- Pictures from the web show after a click on "Load image".
+- Cmd+C (Ctrl+Shift+C elsewhere) copies text you select in a formatted reply.
+- A tab is named after the folder it is in.
+- A new tab opens in the folder of the tab you are in.
+- Claude starts in its default mode in this terminal, so its replies can be formatted. Turn this off with "Render Claude replies" in the app menu (on macOS).
+
+## Fixed
+
+- Pasting a lot of text into a program that is not reading it no longer freezes the app, and Ctrl+C still stops the program.
+- A link that a program prints (Claude prints them) opens in your browser on a click, without asking first.
+- When mdterm is started from Finder, the shell uses UTF-8, so letters beyond plain English show correctly in bash and fish.
+- A right-click no longer shows a menu with Reload.
+- A closed tab no longer stays in memory.
+
+# 0.1.0
+
+## New
+
+- A terminal with tabs: each tab runs your login shell, with copy and paste, true colour and 10,000 lines of scrollback.
+- Pictures drawn by programs (Sixel and iTerm2 inline images, as `imgcat` prints) show in the terminal.

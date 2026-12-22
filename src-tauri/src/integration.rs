@@ -1,0 +1,340 @@
+//! Starting every `claude` in its default mode (`--settings '{"tui":"default"}'`).
+//!
+//! zsh gets a `ZDOTDIR` of our own whose files run the user's files and then
+//! define a `claude` function; this beats a PATH shim, because the user's
+//! `.zshrc` often puts its own directories first, and aliases that expand to
+//! `claude` still reach the function. Other shells get a `claude` shim first
+//! on `PATH`.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub struct Integration {
+    pub zdotdir: PathBuf,
+    pub shim_dir: PathBuf,
+}
+
+/// One of our zsh files: runs `head`, then the user's file of the same name
+/// from the user's own ZDOTDIR (or `$HOME`), then `middle`, then points
+/// ZDOTDIR back at ours and runs `tail`. Every variable that may be unset
+/// uses the `${VAR-}` form, so a user's `setopt nounset` cannot break us.
+fn zsh_file(name: &str, head: &str, middle: &str, tail: &str) -> String {
+    format!(
+        "{head}\
+         ZDOTDIR=\"${{MDTERM_USER_ZDOTDIR:-$HOME}}\"\n\
+         [[ -f \"$ZDOTDIR/{name}\" ]] && source \"$ZDOTDIR/{name}\"\n\
+         MDTERM_USER_ZDOTDIR=\"$ZDOTDIR\"\n\
+         {middle}\
+         ZDOTDIR=\"$MDTERM_ZDOTDIR\"\n\
+         {tail}"
+    )
+}
+
+/// `/etc/zshrc` runs before our `.zshrc` and derives HISTFILE from our
+/// ZDOTDIR: point it at the user's.
+const ZSHRC_HEAD: &str = "\
+[[ \"${HISTFILE-}\" == \"$MDTERM_ZDOTDIR/.zsh_history\" ]] && HISTFILE=\"${MDTERM_USER_ZDOTDIR:-$HOME}/.zsh_history\"\n";
+
+/// Defines our `claude`, unless it is defined already (our `.zshrc` sourced
+/// twice). A `claude` function from the user's files is kept as
+/// `_mdterm_user_claude` (`functions -c` needs zsh 5.8) and ours calls it.
+const ZSHRC_MIDDLE: &str = "\
+if [[ \"${MDTERM_RENDER_CLAUDE-}\" == 1 && \"${functions[claude]-}\" != *'\"tui\"'* ]]; then\n\
+  if (( ${+functions[claude]} )); then\n\
+    functions -c claude _mdterm_user_claude 2>/dev/null || eval \"_mdterm_user_claude() { ${functions[claude]} }\"\n\
+    function claude { _mdterm_user_claude --settings '{\"tui\":\"default\"}' \"$@\" }\n\
+  else\n\
+    function claude { command claude --settings '{\"tui\":\"default\"}' \"$@\" }\n\
+  fi\n\
+fi\n";
+
+const ZLOGIN_TAIL: &str = "\
+if [[ \"${MDTERM_USER_ZDOTDIR_SET-}\" == 1 || \"${MDTERM_USER_ZDOTDIR-}\" != \"$HOME\" ]]; then ZDOTDIR=\"$MDTERM_USER_ZDOTDIR\"; else unset ZDOTDIR; fi\n";
+
+const SHIM: &str = "#!/bin/sh\n\
+self=$(cd \"$(dirname \"$0\")\" && pwd)\n\
+PATH=$(printf '%s' \"$PATH\" | tr ':' '\\n' | grep -vxF \"$self\" | paste -sd: -)\n\
+exec claude --settings '{\"tui\":\"default\"}' \"$@\"\n";
+
+fn write_atomic(path: &Path, content: &str, mode: u32) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, content)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    fs::rename(&tmp, path)
+}
+
+/// (Re)writes the files under `<data_dir>/shell/`: `zdotdir/` and `bin/`.
+pub fn install(data_dir: &Path) -> io::Result<Integration> {
+    let zdotdir = data_dir.join("shell").join("zdotdir");
+    let shim_dir = data_dir.join("shell").join("bin");
+    fs::create_dir_all(&zdotdir)?;
+    fs::create_dir_all(&shim_dir)?;
+    write_atomic(&zdotdir.join(".zshenv"), &zsh_file(".zshenv", "", "", ""), 0o644)?;
+    write_atomic(&zdotdir.join(".zprofile"), &zsh_file(".zprofile", "", "", ""), 0o644)?;
+    write_atomic(&zdotdir.join(".zshrc"), &zsh_file(".zshrc", ZSHRC_HEAD, ZSHRC_MIDDLE, ""), 0o644)?;
+    write_atomic(&zdotdir.join(".zlogin"), &zsh_file(".zlogin", "", "", ZLOGIN_TAIL), 0o644)?;
+    write_atomic(&shim_dir.join("claude"), SHIM, 0o755)?;
+    Ok(Integration { zdotdir, shim_dir })
+}
+
+/// The extra variables for a tab's shell (they win over the inherited ones).
+pub fn extra_env(
+    i: &Integration,
+    shell: &Path,
+    render_claude: bool,
+    inherited: &[(String, String)],
+) -> Vec<(String, String)> {
+    let pair = |k: &str, v: String| (k.to_string(), v);
+    if !render_claude {
+        return vec![pair("MDTERM_RENDER_CLAUDE", "0".into())];
+    }
+    let mut out = vec![pair("MDTERM_RENDER_CLAUDE", "1".into())];
+    let get = |k: &str| inherited.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    if shell.file_name().is_some_and(|n| n == "zsh") {
+        let z = i.zdotdir.to_string_lossy().into_owned();
+        out.push(pair("ZDOTDIR", z.clone()));
+        out.push(pair("MDTERM_ZDOTDIR", z));
+        if let Some(user) = get("ZDOTDIR") {
+            out.push(pair("MDTERM_USER_ZDOTDIR", user));
+            out.push(pair("MDTERM_USER_ZDOTDIR_SET", "1".into()));
+        }
+    } else {
+        let shim = i.shim_dir.to_string_lossy();
+        let path = match get("PATH") {
+            Some(p) if !p.is_empty() => format!("{shim}:{p}"),
+            _ => shim.into_owned(),
+        };
+        out.push(pair("PATH", path));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    fn pair(k: &str, v: &str) -> (String, String) {
+        (k.to_string(), v.to_string())
+    }
+
+    fn fixture() -> (tempfile::TempDir, Integration) {
+        let dir = tempfile::tempdir().unwrap();
+        let i = install(dir.path()).unwrap();
+        (dir, i)
+    }
+
+    #[test]
+    fn zsh_gets_zdotdir() {
+        let (_d, i) = fixture();
+        let out = extra_env(&i, Path::new("/bin/zsh"), true, &[pair("PATH", "/bin")]);
+        let z = i.zdotdir.to_string_lossy().into_owned();
+        assert!(out.contains(&pair("ZDOTDIR", &z)));
+        assert!(out.contains(&pair("MDTERM_ZDOTDIR", &z)));
+        assert!(out.contains(&pair("MDTERM_RENDER_CLAUDE", "1")));
+        assert!(!out.iter().any(|(k, _)| k == "MDTERM_USER_ZDOTDIR_SET"));
+        let out = extra_env(&i, Path::new("/bin/zsh"), true, &[pair("ZDOTDIR", "/u")]);
+        assert!(out.contains(&pair("MDTERM_USER_ZDOTDIR", "/u")));
+        assert!(out.contains(&pair("MDTERM_USER_ZDOTDIR_SET", "1")));
+    }
+
+    #[test]
+    fn bash_gets_shim_path() {
+        let (_d, i) = fixture();
+        let out = extra_env(&i, Path::new("/bin/bash"), true, &[pair("PATH", "/usr/bin")]);
+        let path = &out.iter().find(|(k, _)| k == "PATH").unwrap().1;
+        assert_eq!(path, &format!("{}:/usr/bin", i.shim_dir.display()));
+        assert!(!out.iter().any(|(k, _)| k == "ZDOTDIR"));
+    }
+
+    #[test]
+    fn off_changes_nothing() {
+        let (_d, i) = fixture();
+        for sh in ["/bin/zsh", "/bin/bash"] {
+            let out = extra_env(&i, Path::new(sh), false, &[pair("PATH", "/bin")]);
+            assert_eq!(out, vec![pair("MDTERM_RENDER_CLAUDE", "0")]);
+        }
+    }
+
+    #[test]
+    fn install_is_repeatable_and_shim_is_executable() {
+        let (d, _i) = fixture();
+        install(d.path()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let m = fs::metadata(d.path().join("shell/bin/claude")).unwrap().permissions().mode();
+            assert_eq!(m & 0o777, 0o755);
+        }
+    }
+
+    fn have(cmd: &str) -> bool {
+        Command::new("sh").args(["-c", &format!("command -v {cmd}")]).output().map(|o| o.status.success()).unwrap_or(false)
+    }
+
+    fn fake_claude(path: &Path) {
+        fs::write(path, "#!/bin/sh\nprintf 'OUT:%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\"\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[test]
+    fn zsh_runs_user_files_then_wraps_claude() {
+        if !have("zsh") {
+            eprintln!("skipped: zsh is not installed");
+            return;
+        }
+        let (_d, i) = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        fs::create_dir(h.join("bin")).unwrap();
+        fake_claude(&h.join("bin/claude"));
+        fs::write(
+            h.join(".zshenv"),
+            "echo ENV:$ZDOTDIR >> \"$HOME/order\"\n",
+        )
+        .unwrap();
+        fs::write(h.join(".zprofile"), "echo PROFILE >> \"$HOME/order\"\n").unwrap();
+        fs::write(h.join(".zlogin"), "echo LOGIN >> \"$HOME/order\"\n").unwrap();
+        fs::write(
+            h.join(".zshrc"),
+            "echo RC >> \"$HOME/order\"\nexport PATH=\"$HOME/bin:$PATH\"\nalias claude-x='CLAUDE_CONFIG_DIR=/cfg claude'\nalias claude='claude --model opus'\n",
+        )
+        .unwrap();
+        let inherited = vec![pair("PATH", "/usr/bin:/bin")];
+        let extra = extra_env(&i, Path::new("/bin/zsh"), true, &inherited);
+        let mut cmd = Command::new("zsh");
+        cmd.args(["-l", "-i", "-c", r#"claude a b; claude-x c; echo "Z=$ZDOTDIR.""#])
+            .env_clear()
+            .env("HOME", h)
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::null());
+        for (k, v) in &extra {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(text.contains("OUT:|--settings {\"tui\":\"default\"} --model opus a b"), "{text}");
+        assert!(text.contains("OUT:/cfg|--settings {\"tui\":\"default\"} --model opus c"), "{text}");
+        assert!(text.contains("Z=."), "{text}");
+        let order = fs::read_to_string(h.join("order")).unwrap();
+        assert_eq!(order.lines().collect::<Vec<_>>(), vec!["ENV:", "PROFILE", "RC", "LOGIN"].iter().map(|l| if *l == "ENV:" { format!("ENV:{}", h.display()) } else { l.to_string() }).collect::<Vec<_>>(), "{order}");
+    }
+
+    #[test]
+    fn zsh_keeps_a_claude_function_the_users_files_define() {
+        if !have("zsh") {
+            eprintln!("skipped: zsh is not installed");
+            return;
+        }
+        let (_d, i) = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        fs::create_dir(h.join("bin")).unwrap();
+        fake_claude(&h.join("bin/claude"));
+        fs::write(
+            h.join(".zshrc"),
+            "export PATH=\"$HOME/bin:$PATH\"\nclaude() { command claude --user \"$@\"; }\n",
+        )
+        .unwrap();
+        let text = run_zsh(h, &i, "claude a");
+        // The user's function puts its own options first, then ours: both come before the prompt.
+        assert!(text.contains("OUT:|--user --settings {\"tui\":\"default\"} a"), "{text}");
+    }
+
+    fn run_zsh(home: &Path, i: &Integration, script: &str) -> String {
+        let extra = extra_env(i, Path::new("/bin/zsh"), true, &[pair("PATH", "/usr/bin:/bin")]);
+        let mut cmd = Command::new("zsh");
+        cmd.args(["-l", "-i", "-c", script])
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::null());
+        for (k, v) in &extra {
+            cmd.env(k, v);
+        }
+        String::from_utf8_lossy(&cmd.output().unwrap().stdout).into_owned()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn zsh_history_stays_in_the_users_home() {
+        let (_d, i) = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let h = fs::canonicalize(home.path()).unwrap();
+        let text = run_zsh(&h, &i, r#"echo "H=$HISTFILE.""#);
+        assert!(text.contains(&format!("H={}/.zsh_history.", h.display())), "{text}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn zsh_started_from_terminal_keeps_no_session_of_terminals() {
+        let (_d, i) = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let h = fs::canonicalize(home.path()).unwrap();
+        let inherited = vec![
+            pair("HOME", &h.to_string_lossy()),
+            pair("PATH", "/usr/bin:/bin"),
+            pair("TERM_PROGRAM", "Apple_Terminal"),
+            pair("TERM_SESSION_ID", "w0t0p0:5A3F1C2E-0000-4000-8000-000000000000"),
+        ];
+        let extra = extra_env(&i, Path::new("/bin/zsh"), true, &inherited);
+        let mut cmd = Command::new("zsh");
+        cmd.args(["-l", "-i", "-c", "echo ok"]).env_clear().stdin(Stdio::null());
+        for (k, v) in crate::env::shell_env(inherited, &extra) {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!err.contains("shlock"), "{err}");
+        assert!(!i.zdotdir.join(".zsh_sessions").exists());
+        assert!(!h.join(".zsh_sessions").exists());
+    }
+
+    #[test]
+    fn zsh_keeps_a_zdotdir_the_users_files_set() {
+        if !have("zsh") {
+            eprintln!("skipped: zsh is not installed");
+            return;
+        }
+        let (_d, i) = fixture();
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let z = h.join(".config/zsh");
+        fs::create_dir_all(&z).unwrap();
+        fs::write(h.join(".zshenv"), "export ZDOTDIR=$HOME/.config/zsh\n").unwrap();
+        for f in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
+            let mut body = fs::read_to_string(z.join(f)).unwrap_or_default();
+            body.push_str(&format!("echo {f} >> \"$HOME/order\"\n"));
+            fs::write(z.join(f), body).unwrap();
+        }
+        let text = run_zsh(h, &i, r#"echo "Z=$ZDOTDIR.""#);
+        assert!(text.contains(&format!("Z={}.", z.display())), "{text}");
+        let order = fs::read_to_string(h.join("order")).unwrap();
+        assert_eq!(order.lines().collect::<Vec<_>>(), [".zprofile", ".zshrc", ".zlogin"], "{order}");
+    }
+
+    #[test]
+    fn shim_removes_itself() {
+        let (_d, i) = fixture();
+        let other = tempfile::tempdir().unwrap();
+        fake_claude(&other.path().join("claude"));
+        let out = Command::new(i.shim_dir.join("claude"))
+            .arg("x")
+            .env_clear()
+            .env("PATH", format!("{}:{}:/usr/bin:/bin", i.shim_dir.display(), other.path().display()))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "OUT:|--settings {\"tui\":\"default\"} x\n");
+    }
+}

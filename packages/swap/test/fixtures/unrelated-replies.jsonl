@@ -1,0 +1,101 @@
+{"t":15068735,"type":"resize","cols":124,"rows":48}
+{"t":15068953,"type":"out","d":"Restored session: Sat 19 Dec 2026 13:23:59 GMT\r\n"}
+{"t":15070230,"type":"reply","id":"d35be33c-45a2-4983-bb34-3450601f27e2:0","text":"Nothing new to review.","cwd":"/Users/tiagocorreia/dev","session":"356fed33-1900-40a9-8603-966043bae5d2"}
+{"t":15070232,"type":"reply","id":"b6c2c9e3-4e35-4876-b99c-ac7b60a545d8:0","text":"Nothing new to review.","cwd":"/Users/tiagocorreia/dev","session":"356fed33-1900-40a9-8603-966043bae5d2"}
+{"t":15070233,"type":"reply","id":"0a8015fa-35f1-4562-84b1-5ed5426e4847:0","text":"Nothing new to review.","cwd":"/Users/tiagocorreia/dev","session":"356fed33-1900-40a9-8603-966043bae5d2"}
+{"t":15070235,"type":"reply","id":"5e7f39e5-9b86-4968-acc4-b939951dd0a7:0","text":"Nothing new to review.","cwd":"/Users/tiagocorreia/dev","session":"356fed33-1900-40a9-8603-966043bae5d2"}
+{"t":15070701,"type":"reply","id":"ce9e743e-486b-409c-96cb-7ef6a6596b80:0","text":"The reply wasn't found. My matcher reads only six lines ahead, and the table's border lines use up that window. I'll let it read on through the block's own lines.","cwd":"/Users/tiagocorreia/dev/maya","session":"b235d9c7-108e-404e-888b-b0279aa1cb73"}
+{"t":15070704,"type":"reply","id":"12787422-80d4-4370-9aca-7bb120991def:0","text":"The mechanics work on a made-up reply. The terminal found the reply and laid the rendered version over it: a real table, a large heading and proper bullets. The blue bar on the left marks a rendered reply.\n\nThe image is missing from the screenshot below, and that's the first real finding. Rendered Markdown with an image needs more height than Claude's plain text took (85 px more here), so the image is cut off at the bottom of the block. The block scrolls for now. The real terminal will need to make room for it.\n\n![The test terminal with a made-up reply rendered over Claude's text](/Users/tiagocorreia/dev/maya/.playwright-mcp/mdterm-fake.png)\n\nThe real test needs you, because Claude Code has to run in it and I don't start agent sessions myself. The test terminal is running on this machine:\n\n1. Open **http://127.0.0.1:8790** in your browser. It's a normal shell in your home folder, and it only accepts connections from that page.\n2. `cd` to any scratch folder and run `claude`.\n3. Ask for something with Markdown and an image, for example:\n   > Reply with a heading, a short table, a code block and a bullet list, then show this image: `![icon](/Users/tiagocorreia/dev/maya/src-tauri/icons/128x128.png)`\n4. Then do the things that might break it:\n   - send a second prompt;\n   - resize the browser window, both narrower and wider;\n   - scroll up and back down;\n   - press Ctrl+O, Claude's transcript view, twice.\n5. Use the **Show Claude's own text** button at the top to compare the rendered replies with what Claude printed.\n\nEverything is logged and recorded. When you're done, tell me what you saw, and I'll replay the recording to find out why any reply didn't stay rendered.","cwd":"/Users/tiagocorreia/dev/maya","session":"b235d9c7-108e-404e-888b-b0279aa1cb73"}
+{"t":15072356,"type":"out","d":"\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                                                                           \r \r\r\n\r\n╭─ \u001b[1;36mtiagocorreia\u001b[0m@\u001b[38;5;229myhi\u001b[0m ~\r\n\u001b]7;file://MacBook-Pro.local/Users/tiagocorreia\u0007"}
+{"t":15072537,"type":"out","d":"\r\u001b[0m\u001b[27m\u001b[24m\u001b[J╰─ \u001b[38;5;238m2026-12-19 21:52:25\u001b[39m$ \u001b[K\u001b[?2004hc\bcd /private/tmp/claude-501/-Users-tiagocorreia-dev-maya/b235d9c7-108e-404e-888b-b0279aa1cb73/scratch \r\u001b[Kp\rpad/mdterm-play && claude\u001b[A\b\u001b[32mc\u001b[32md\u001b[39m \u001b[4m/\u001b[4mp\u001b[4mr\u001b[4mi\u001b[4mv\u001b[4ma\u001b[4mt\u001b[4me\u001b[4m/\u001b[4mt\u001b[4mm\u001b[4mp\u001b[4m/\u001b[4mc\u001b[4ml\u001b[4ma\u001b[4mu\u001b[4md\u001b[4me\u001b[4m-\u001b[4m5\u001b[4m0\u001b[4m1\u001b[4m/\u001b[4m-\u001b[4mU\u001b[4ms\u001b[4me\u001b[4mr\u001b[4ms\u001b[4m-\u001b[4mt\u001b[4mi\u001b[4ma\u001b[4mg\u001b[4mo\u001b[4mc\u001b[4mo\u001b[4mr\u001b[4mr\u001b[4me\u001b[4mi\u001b[4ma\u001b[4m-\u001b[4md\u001b[4me\u001b[4mv\u001b[4m-\u001b[4mm\u001b[4ma\u001b[4my\u001b[4ma\u001b[4m/\u001b[4mb\u001b[4m2\u001b[4m3\u001b[4m5\u001b[4md\u001b[4m9\u001b[4mc\u001b[4m7\u001b[4m-\u001b[4m1\u001b[4m0\u001b[4m8\u001b[4me\u001b[4m-\u001b[4m4\u001b[4m0\u001b[4m4\u001b[4me\u001b[4m-\u001b[4m8\u001b[4m8\u001b[4m8\u001b[4mb\u001b[4m-\u001b[4mb\u001b[4m0\u001b[4m2\u001b[4m7\u001b[4m9\u001b[4ma\u001b[4ma\u001b[4m1\u001b[4mc\u001b[4mb\u001b[4m7\u001b[4m3\u001b[4m/\u001b[4ms\u001b[4mc\u001b[4mr\u001b[4ma\u001b[4mt\u001b[4mc\u001b[4mh\u001b[4mp\u001b[4ma\u001b[4md\u001b[4m/\u001b[4mm\u001b[4md\u001b[4mt\u001b[4me\u001b[4mr\u001b[4mm\u001b[4m-\u001b[4mp\u001b[4ml\u001b[4ma\u001b[4my\u001b[24m\u001b[4C\u001b[32mc\u001b[32ml\u001b[32ma\u001b[32mu\u001b[32md\u001b[32me\u001b[39m\u001b[?2004l\r\r\n"}
+{"t":15072806,"type":"out","d":"\u001b7\u001b[r\u001b8\u001b[?25h"}
+{"t":15072811,"type":"out","d":"\u001b[?25l"}
+{"t":15072811,"type":"out","d":"\u001b[?2004h\u001b[?2031h\u001b[?1004h"}
+{"t":15072814,"type":"out","d":"\r\r\n\u001b[38;2;255;193;7m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\u001b[39m\r\r\n\u001b[2G\u001b[38;2;255;193;7m\u001b[1mAccessing\u001b[12Gworkspace:\u001b[22m\u001b[39m\r\r\n\r\r\n\u001b[2G\u001b[1m/private/tmp/claude-501/-Users-tiagocorreia-dev-maya/b235d9c7-108e-404e-888b-b0279aa1cb73/scratchpad/mdterm-play\u001b[22m\r\r\n\r\r\n\u001b[2GQuick\u001b[8Gsafety\u001b[15Gcheck:\u001b[22GIs\u001b[25Gthis\u001b[30Ga\u001b[32Gproject\u001b[40Gyou\u001b[44Gcreated\u001b[52Gor\u001b[55Gone\u001b[59Gyou\u001b[63Gtrust?\u001b[70G(Like\u001b[76Gyour\u001b[81Gown\u001b[85Gcode,\u001b[91Ga\u001b[93Gwell-known\u001b[104Gopen\u001b[109Gsource\u001b[116Gproject,\r\r\n\u001b[2Gor\u001b[5Gwork\u001b[10Gfrom\u001b[15Gyour\u001b[20Gteam).\u001b[27GIf\u001b[30Gnot,\u001b[35Gtake\u001b[40Ga\u001b[42Gmoment\u001b[49Gto\u001b[52Greview\u001b[59Gwhat's\u001b[66Gin\u001b[69Gthis\u001b[74Gfolder\u001b[81Gfirst.\r\r\n\r\r\n\u001b[2GClaude\u001b[9GCode'll\u001b[17Gbe\u001b[20Gable\u001b[25Gto\u001b[28Gread,\u001b"}
+{"t":15072814,"type":"out","d":"[34Gedit,\u001b[40Gand\u001b[44Gexecute\u001b[52Gfiles\u001b[58Ghere.\r\r\n\r\r\n\u001b[2G\u001b]8;id=zaxmda;https://code.claude.com/docs/en/security\u0007\u001b[38;2;153;153;153mSecurity guide\u001b[39m\u001b]8;;\u0007\r\r\n\r\r\n\u001b[2G\u001b[38;2;177;185;249m❯\u001b[4GNo,\u001b[8Gexit\u001b[39m\r\r\n\u001b[4GYes,\u001b[9GI\u001b[11Gtrust\u001b[17Gthis\u001b[22Gfolder\r\r\n\r\r\n\u001b[2G\u001b[38;2;153;153;153mEnter\u001b[8Gto\u001b[11Gconfirm\u001b[19G·\u001b[21GEsc\u001b[25Gto\u001b[28Gcancel\u001b[39m\r\r\n\u001b[1C\u001b[4A"}
+{"t":15072814,"type":"out","d":"\u001b]11;?\u0007"}
+{"t":15072814,"type":"out","d":"\u001b[c"}
+{"t":15072815,"type":"out","d":"\u001b[>0q\u001b[?u"}
+{"t":15072815,"type":"out","d":"\u001b]7501;?\u0007\u001b[c"}
+{"t":15083167,"type":"out","d":"\u001b(B\u000f\u001b[?2004h"}
+{"t":15083169,"type":"out","d":"\u001b[1D\u001b[4B\r\u001b[1C\u001b[4A \u001b[4GNo, exit\r\u001b[1C\u001b[1B\u001b[38;2;177;185;249m❯\u001b[4GYes, I trust this folder\u001b[39m\r\r\n\r\n\r\n\u001b[1C\u001b[3A"}
+{"t":15083588,"type":"out","d":"\u001b[>4m\u001b[?1004l\u001b[?2031l\u001b[?2004l"}
+{"t":15083589,"type":"out","d":"\u001b[1D\u001b[3B\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[1A\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[1B\u001b[K\r\u001b[16A"}
+{"t":15084303,"type":"out","d":"\u001b[?2004h\u001b[?2031h\u001b[?1004h\u001b]0;✳ Claude Code\u0007\u001b[?1049h\u001b[2J\u001b[H\u001b[?1000h\u001b[?1002h\u001b[?1003h\u001b[?1006h\u001b[?25l\u001b[H\r\u001b[1B\u001b[38;2;215;119;87m▗\u001b[48;2;215;119;87m\u001b[38;2;0;0;0m ▗   ▖ \u001b[49m\u001b[38;2;215;119;87m▖\u001b[12G\u001b[39m\u001b[1mClaude Code\u001b[24G\u001b[22m\u001b[38;2;153;153;153mv2.1.332\r\u001b[1C\u001b[1B\u001b[39m\u001b[48;2;215;119;87m       \u001b[12G\u001b[49m\u001b[38;2;153;153;153mOpus 5.5 with high effort · Claude Ultra\r\u001b[1C\u001b[1B\u001b[38;2;215;119;87m▘▘   ▝▝\u001b[12G\u001b[38;2;153;153;153m/…/tmp/claude-501/-Users-tiagocorreia-dev-maya/b235d9c7-108e-404e-888b-b0279aa1cb73/scratchpad/mdterm-play\r\u001b[106C\u001b[38B● high · /effort\r\u001b[1B\u001b[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\u001b[1B\u001b[39m❯ \u001b[2mTry \"create a util logging.py that…\"\r"}
+{"t":15085694,"type":"out","d":"\u001b[1B\u001b[22m\u001b[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\u001b[2C\u001b[1B\u001b[38;2;255;193;7m⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker\u001b[38;2;153;153;153m · restart with CLAUDE_CODE_FORCE_SESSION_PERSIS…\r\u001b[2C\u001b[2B\u001b[38;2;255;193;7m⏵⏵ auto mode on\u001b[39m\u001b[48;1H\u001b[44;3H\u001b[?25h\u001b[?25l\u001b[H\r\u001b[17C\u001b[47B\u001b[38;2;153;153;153m (shift+tab to cycle)\u001b[39m\u001b[48;1H\u001b[44;3H\u001b[?25h\u001b[>0q\u001b[c"}
+{"t":15085695,"type":"out","d":"\u001b[?6n"}
+{"t":15085772,"type":"out","d":"\u001b[?25l\u001b[H\r\u001b[106C\u001b[40B\u001b[38;2;153;153;153m● high · /effort\r\u001b[1B\u001b[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\u001b[1B\u001b[39m❯ \u001b[2mTry \"create a util logging.py that…\"\u001b[22m\u001b[K\r\u001b[1B\u001b[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\r\u001b[1B\u001b[39m  \u001b[38;2;255;193;7m⚠ Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker\u001b[38"}
+{"t":15085772,"type":"out","d":";2;153;153;153m · restart with CLAUDE_CODE_FORCE_SESSION_PERSIS…\u001b[39m\u001b[K\r\u001b[2C\u001b[1B\u001b[48;5;173m\u001b[38;5;16m Opus 5.5 (High) \u001b[49m\u001b[38;2;153;153;153m \u001b[2m-\u001b[22m \u001b[36m.../scratchpad/mdterm-play\u001b[38;2;153;153;153m \u001b[2m-\u001b[22m \u001b[48;5;141m\u001b[38;5;16m 7d  \u001b[48;5;60m\u001b[38;5;231m  42% \u001b[49m\u001b[38;2;153;153;153m \u001b[2m↻ 1d 03h\u001b[22m \u001b[2m-\u001b[75G\u001b]8;id=1aiupq6;https://status.claude.com\u0007\u001b[22m\u001b[33m✳ claude issues 3h 56m\u001b]8;;\u0007\u001b[38;2;153;153;153m \u001b[2m-\u001b[22m \u001b]8;id=8md6lp;https://code.claude.com/docs/en/changelog#2-1-353\u0007\u001b[38;5;173m⇡ claude 2.1.353\u001b[39m\u001b]8;;\u0007\u001b[K\r\u001b[2C\u001b[1B\u001b[38;2;153;153;153m⠀\u001b[39m\u001b[48;1H\u001b[43;3H\u001b[?25h"}
+{"t":15086292,"type":"out","d":"\u001b[?6n"}
+{"t":15086774,"type":"out","d":"\u001b[?6n"}
+{"t":15087237,"type":"out","d":"\u001b[?6n"}
+{"t":15089088,"type":"out","d":"\u001b[?6n\u001b[?25l\u001b[H\u001b[117G\u001b[2m╭───────\r\u001b[116C\u001b[1B│\u001b[119G\u001b[22m\u001b[38;2;153;153;153maws-s…\r\u001b[116C\u001b[1B\u001b[39m\u001b[2m│\u001b[119G\u001b[22mAWS:\u001b[124G…\r\u001b[116C\u001b[1B\u001b[2m│\u001b[119G\u001b[22min\r\u001b[116C\u001b[1B\u001b[2m╰───────\u001b[22m\u001b[48;1H\u001b[43;3H\u001b[?25h"}
+{"t":15089101,"type":"out","d":"\u001b[?25l\u001b[H\u001b[108G\u001b[2m╭─────────\r\u001b[107C\u001b[1B│\u001b[110G\u001b[22m\u001b[38;2;153;153;153maws-sso\u001b[39m\u001b[K\r\u001b[107C\u001b[1B\u001b[2m│\u001b[110G\u001b[22mAWS:\u001b[115G5\u001b[117Gprofile\r\u001b[107C\u001b[1B\u001b[2m│\u001b[22m in\u001b[K\r\u001b[107C\u001b[1B\u001b[2m╰─────────\u001b[22m\u001b[48;1H\u001b[43;3H\u001b[?25h"}
+{"t":15089150,"type":"out","d":"\u001b[?25l\u001b[H\u001b[99G\u001b[2m╭─────────\r\u001b[98C\u001b[1B│\u001b[101G\u001b[22m\u001b[38;2;153;153;153maws-sso\u001b[39m\u001b[K\r\u001b[98C\u001b[1B\u001b[2m│\u001b[101G\u001b[22mAWS:\u001b[106G5\u001b[108Gprofiles\u001b[117Gexpired\r\u001b[98C\u001b[1B\u001b[2m│\u001b[22m in\u001b[K\r\u001b[98C\u001b[1B\u001b[2m╰─────────\u001b[22m\u001b[48;1H\u001b[43;3H\u001b[?25h"}
+{"t":15089200,"type":"out","d":"\u001b[?25l\u001b[H\u001b[90G\u001b[2m╭─────────\r\u001b[89C\u001b[1B│\u001b[92G\u001b[22m\u001b[38;2;153;153;153maws-sso\u001b[39m\u001b[K\r\u001b[89C\u001b[1B\u001b[2m│\u001b[92G\u001b[22mAWS:\u001b[97G5\u001b[99Gprofiles\u001b[108Gexpired — /aws t\r\u001b[89C\u001b[1B\u001b[2m│\u001b[22m in\u001b[K\r\u001b[89C\u001b[1B\u001b[2m╰─────────\u001b[22m\u001b[48;1H\u001b[43;3H\u001b[?25h"}
+{"t":15089249,"type":"out","d":"\u001b[?25l\u001b[H\u001b[82G\u001b[2m╭────────\u001b[124G╮\r\u001b[81C\u001b[1B│\u001b[84G\u001b[22m\u001b[38;2;153;153;153maws-sso\u001b[92G\u001b[39m       \u001b[124G\u001b[2m│\r\u001b[81C\u001b[1B│\u001b[84G\u001b[22mAWS:\u001b[89G5 profiles exp\u001b[104Gr\u001b[106Gd\u001b[108G— /aws to\u001b[118Gsign\u001b[123G \u001b[2m│\r\u001b[81C\u001b[1B│\u001b[22m in     \u001b[92G  \u001b[124G\u001b[2m│\r\u001b[81C\u001b[1B╰────────\u001b[124G╯\u001b[22m\u001b[48;1H\u001b[43;3H\u001b[?25h"}
+{"t":15089291,"type":"out","d":"\u001b[?6n"}
+{"t":15089581,"type":"out","d":"\u001b[?6n"}
+{"t":15089783,"type":"out","d":"\u001b[?6n"}
+{"t":15090079,"type":"out","d":"\u001b[?6n"}
+{"t":15090281,"type":"out","d":"\u001b[?6n"}
+{"t":15090568,"type":"out","d":"\u001b[?6n"}
+{"t":15090769,"type":"out","d":"\u001b[?6n"}
+{"t":15091077,"type":"out","d":"\u001b[?6n"}
+{"t":15091279,"type":"out","d":"\u001b[?6n"}
+{"t":15091578,"type":"out","d":"\u001b[?6n"}
+{"t":15091779,"type":"out","d":"\u001b[?6n"}
+{"t":15092085,"type":"out","d":"\u001b[?6n"}
+{"t":15092286,"type":"out","d":"\u001b[?6n"}
+{"t":15092564,"type":"out","d":"\u001b[?6n"}
+{"t":15092765,"type":"out","d":"\u001b[?6n"}
+{"t":15093074,"type":"out","d":"\u001b[?6n\u001b[?25l\u001b[H\r\u001b[83C\u001b[2B\u001b[38;2;153;153;153mAWS: 5 profiles expired — /aws to sign \r\u001b[83C\u001b[1Bin\u001b[39m\u001b[48;1H\u001b[43;3H\u001b[?25h"}
+{"t":15093243,"type":"out","d":"\u001b[?25l\u001b[H\u001b[82G\u001b[K\r\u001b[81C\u001b[1B\u001b[K\r\u001b[81C\u001b[1B\u001b[K\r\u001b[81C\u001b[1B\u001b[38;2;153;153;153m-b0279aa1cb73/scratchpad/mdterm-play\u001b[124G\u001b[39m\u001b[K\r\u001b[81C\u001b[1B\u001b[K\u001b[48;1H\u001b[43;3H\u001b[?25h"}
+{"t":15093276,"type":"out","d":"\u001b[?6n"}
+{"t":15093578,"type":"out","d":"\u001b[?6n"}
+{"t":15093779,"type":"out","d":"\u001b[?6n"}
+{"t":15094094,"type":"out","d":"\u001b[?25l\u001b[H\r\u001b[106C\u001b[40B\u001b[K\u001b[48;1H\u001b[43;3H\u001b[?25h\u001b[?6n"}
+{"t":15094295,"type":"out","d":"\u001b[?6n"}
+{"t":15094575,"type":"out","d":"\u001b[?6n"}
+{"t":15094776,"type":"out","d":"\u001b[?6n"}
+{"t":15095073,"type":"out","d":"\u001b[?6n"}
+{"t":15095275,"type":"out","d":"\u001b[?6n"}
+{"t":15095568,"type":"out","d":"\u001b[?6n"}
+{"t":15095770,"type":"out","d":"\u001b[?6n"}
+{"t":15096076,"type":"out","d":"\u001b[?6n"}
+{"t":15096278,"type":"out","d":"\u001b[?6n"}
+{"t":15096571,"type":"out","d":"\u001b[?6n"}
+{"t":15096772,"type":"out","d":"\u001b[?6n"}
+{"t":15097067,"type":"out","d":"\u001b[?6n"}
+{"t":15097269,"type":"out","d":"\u001b[?6n"}
+{"t":15097574,"type":"out","d":"\u001b[?6n"}
+{"t":15097776,"type":"out","d":"\u001b[?6n"}
+{"t":15098086,"type":"out","d":"\u001b[?6n"}
+{"t":15098288,"type":"out","d":"\u001b[?6n"}
+{"t":15098597,"type":"out","d":"\u001b[?6n"}
+{"t":15098799,"type":"out","d":"\u001b[?6n"}
+{"t":15099092,"type":"out","d":"\u001b[?6n"}
+{"t":15099294,"type":"out","d":"\u001b[?6n"}
+{"t":15099586,"type":"out","d":"\u001b[?6n"}
+{"t":15099788,"type":"out","d":"\u001b[?6n"}
+{"t":15100093,"type":"out","d":"\u001b[?6n"}
+{"t":15100294,"type":"out","d":"\u001b[?6n"}
+{"t":15100597,"type":"out","d":"\u001b[?6n"}
+{"t":15100798,"type":"out","d":"\u001b[?6n"}
+{"t":15101089,"type":"out","d":"\u001b[?6n"}
+{"t":15101290,"type":"out","d":"\u001b[?6n"}
+{"t":15101573,"type":"out","d":"\u001b[?6n"}
+{"t":15101751,"type":"out","d":"\u001b[?25l\u001b[H\r\u001b[2C\u001b[47B\u001b[38;2;153;153;153mPress Ctrl-C again to exit\u001b[39m\u001b[K\u001b[48;1H\u001b[43;3H\u001b[?25h"}
+{"t":15101775,"type":"out","d":"\u001b[?6n"}
+{"t":15102097,"type":"out","d":"\u001b[?6n"}
+{"t":15102252,"type":"out","d":"\u001b[?1006l\u001b[?1003l\u001b[?1002l\u001b[?1000l"}
+{"t":15102252,"type":"out","d":"\u001b[?25h"}
+{"t":15102252,"type":"out","d":"\u001b[?1004l\u001b[?1049l\u001b[>4m\u001b[>4m\u001b[?2031l\u001b[?2004l\u001b(B\u000f\u001b[?1016l\u001b[?1006l\u001b[?1003l\u001b[?1002l\u001b[?1000l\u001b[?7h\u001b[?25h\u001b7\u001b[r\u001b8"}
+{"t":15102252,"type":"out","d":"\u001b[?25h"}
+{"t":15102255,"type":"out","d":"\u001b(B\u000f\u001b[?1016l\u001b[?1006l\u001b[?1003l\u001b[?1002l\u001b[?1000l\u001b[>4m\u001b[?1004l\u001b[?2031l\u001b[?2004l\u001b[?7h\u001b[?25h\u001b7\u001b[r\u001b8\u001b]0;\u0007"}
+{"t":15102631,"type":"out","d":"\u001b[?25h"}
+{"t":15102651,"type":"out","d":"\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                                                                           \r \r"}
+{"t":15102653,"type":"out","d":"\r\n\r\n"}
+{"t":15102707,"type":"out","d":"╭─ \u001b[1;36mtiagocorreia\u001b[0m@\u001b[38;5;229myhi\u001b[0m /private/tmp/claude-501/-Users-tiagocorreia-dev-maya/b235d9c7-108e-404e-888b-b0279aa1cb73/scratchpad/mdterm-play\r\n"}
+{"t":15102708,"type":"out","d":"\u001b]7;file://MacBook-Pro.local/private/tmp/claude-501/-Users-tiagocorreia-dev-maya/b235d9c7-108e-404e-888b-b0279aa1cb73/scratchpad/mdterm-play\u0007"}
+{"t":15102715,"type":"out","d":"\r\u001b[0m\u001b[27m\u001b[24m\u001b[J╰─ \u001b[38;5;238m2026-12-19 21:52:58\u001b[39m$ \u001b[K\u001b[?2004h"}

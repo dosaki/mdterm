@@ -1,0 +1,191 @@
+name: Build
+
+# Tests and builds mdterm on Linux and macOS in parallel, and keeps what
+# each built as run artifacts. Called by ci.yml for every pull request and
+# by release.yml for every push to main, which builds without the tests
+# (the pull request ran them); it never publishes anything itself.
+on:
+  workflow_call:
+    inputs:
+      sign:
+        description: Sign the macOS apps when the APPLE_* secrets are set (releases only).
+        type: boolean
+        default: false
+      test:
+        description: Run the tests before building. A release skips them; its pull request ran them.
+        type: boolean
+        default: true
+      debug:
+        description: Build debug binaries without bundles (pull requests), and keep no release files.
+        type: boolean
+        default: false
+    secrets:
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (x86_64)
+    # Pinned, not ubuntu-latest: the bundles need the runner's glibc.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Install the GTK tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf zsh
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Test
+        if: inputs.test
+        run: |
+          pnpm build
+          cargo test --workspace
+          pnpm test
+          pnpm -r test
+          pnpm exec tsc --noEmit
+      # The covers in a real xterm, in WebKit (the engine of macOS's
+      # WKWebView); on Linux only, which is enough to check them.
+      - name: Install WebKit for the overlay checks
+        if: inputs.test
+        run: pnpm --filter @mdterm/swap exec playwright install --with-deps webkit
+      - name: Overlay checks
+        if: inputs.test
+        run: pnpm --filter @mdterm/swap test:e2e
+      - name: Build the debug binary
+        if: inputs.debug
+        run: pnpm tauri build --debug --no-bundle
+      - name: Build the bundles
+        if: ${{ !inputs.debug }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          pnpm tauri build --bundles deb,appimage
+          mkdir -p release
+          cp target/release/bundle/deb/*.deb "release/mdterm_${version}_amd64.deb"
+          cp target/release/bundle/appimage/*.AppImage "release/mdterm_${version}_amd64.AppImage"
+          ls -la release
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.debug }}
+        with:
+          name: mdterm-linux-x86_64
+          path: release/*
+          if-no-files-found: error
+
+  # The app and its disk image, one job per architecture, both on Apple
+  # Silicon runners: the Intel build is cross-compiled. The tests run in
+  # the Apple Silicon job, natively.
+  macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          # One cache per architecture: the two jobs build different targets.
+          key: ${{ matrix.target }}
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Test
+        if: inputs.test && matrix.arch == 'aarch64'
+        run: |
+          pnpm build
+          cargo test --workspace
+          pnpm test
+          pnpm -r test
+          pnpm exec tsc --noEmit
+
+      # For a release with the APPLE_* secrets set, the certificate goes
+      # into a keychain of its own and is marked trusted for code signing
+      # (a self-signed certificate is not, and Tauri only accepts identities
+      # that `find-identity -v` lists). Otherwise, and on every pull
+      # request, the bundles stay ad-hoc signed.
+      - name: Signing identity (releases with the secrets set)
+        if: inputs.sign
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APPLE_CERTIFICATE" ] || [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+            echo "no signing secrets; bundles will be ad-hoc signed"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          existing="$(security list-keychains -d user | tr -d '" ' | tr '\n' ' ')"
+          # shellcheck disable=SC2086 # the existing keychains are a space-separated list
+          security list-keychains -d user -s "$keychain" $existing
+          security find-certificate -c "$APPLE_SIGNING_IDENTITY" -p "$keychain" > "$RUNNER_TEMP/signing.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/signing.pem"
+          rm -f "$RUNNER_TEMP/signing.p12"
+          security find-identity -v -p codesigning "$keychain"
+          echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY" >> "$GITHUB_ENV"
+          echo "signing as $APPLE_SIGNING_IDENTITY"
+
+      - name: Build the debug binary
+        if: inputs.debug
+        run: pnpm tauri build --debug --no-bundle --target ${{ matrix.target }}
+      - name: Build
+        if: ${{ !inputs.debug }}
+        run: pnpm tauri build --target ${{ matrix.target }} --bundles app,dmg
+      - name: Package
+        if: ${{ !inputs.debug }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          bundle="target/${{ matrix.target }}/release/bundle"
+          mkdir -p release
+          tar -C "$bundle/macos" -czf "release/mdterm_${version}_${{ matrix.arch }}.app.tar.gz" mdterm.app
+          cp "$bundle"/dmg/*.dmg "release/mdterm_${version}_${{ matrix.arch }}.dmg"
+          ls -la release
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.debug }}
+        with:
+          name: mdterm-macos-${{ matrix.arch }}
+          path: release/*
+          if-no-files-found: error

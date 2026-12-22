@@ -1,0 +1,81 @@
+:root {
+  color-scheme: light dark;
+  --bar-bg: #eceef1;
+  --bar-fg: #3d444d;
+  --tab-active: #ffffff;
+  --term-bg: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bar-bg: #0f1115;
+    --bar-fg: #aab2c0;
+    --tab-active: #16181d;
+    --term-bg: #16181d;
+  }
+}
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+}
+body {
+  background: var(--term-bg);
+  font: 12px -apple-system, system-ui, sans-serif;
+}
+#app {
+  display: flex;
+  flex-direction: column;
+}
+.tab-bar {
+  display: flex;
+  align-items: stretch;
+  background: var(--bar-bg);
+  color: var(--bar-fg);
+  flex: none;
+}
+.tab-strip {
+  display: flex;
+  overflow-x: auto;
+  min-width: 0;
+}
+.tab-button,
+.tab-add {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  cursor: default;
+  white-space: nowrap;
+}
+.tab-button {
+  max-width: 220px;
+}
+.tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tab-button.active {
+  background: var(--tab-active);
+}
+.tab-badge {
+  font-size: 10px;
+  opacity: 0.7;
+}
+.tab-panes {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--term-bg);
+}
+.tab-pane {
+  position: absolute;
+  inset: 0;
+}
+/* The padding goes on xterm's own element: FitAddon subtracts it from the size. */
+.tab-pane .xterm {
+  padding: 4px 0 0 6px;
+  background: var(--term-bg);
+}

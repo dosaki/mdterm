@@ -1,0 +1,87 @@
+name: Release
+
+# Every push to main whose version in src-tauri/tauri.conf.json has no
+# release yet builds Linux and macOS, without the tests (the pull request
+# ran them), and publishes v<version> with everything they built (`sh scripts/set-version.sh 0.3.0` sets the version
+# everywhere; see CLAUDE.md for when to bump it). The release's notes are
+# the top section of RELEASE_NOTES.md.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+# Pushes to main run one at a time, so two releases never race.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    # A docs commit (conventional type `docs`, with or without a scope)
+    # changes nothing that needs building or releasing.
+    if: >-
+      !startsWith(github.event.head_commit.message, 'docs:') &&
+      !startsWith(github.event.head_commit.message, 'docs(')
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(sh scripts/check-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is already released; bump the version to publish another"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build
+    needs: version
+    # A push whose version is already released builds nothing.
+    if: needs.version.outputs.release == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      sign: true
+      # The pull request ran them before the merge.
+      test: false
+    secrets: inherit
+
+  # Only once every platform has built, so no release ever lacks an asset.
+  release:
+    name: Release
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mdterm-*
+          merge-multiple: true
+          path: dist
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          # The top section of RELEASE_NOTES.md, without its `# <version>` line.
+          awk 'NR > 1 && /^# / { exit } NR > 1 { print }' RELEASE_NOTES.md > notes.md
+          gh release create "v${VERSION}" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "mdterm v${VERSION}" \
+            --notes-file notes.md
