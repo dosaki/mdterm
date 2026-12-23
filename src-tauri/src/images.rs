@@ -2,6 +2,7 @@
 
 
 use std::collections::HashSet;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -188,11 +189,11 @@ fn sniff(head: &[u8]) -> Option<&'static str> {
 /// The file's bytes and its image type, judged by its first bytes.
 pub fn load(path: &Path) -> Result<(Vec<u8>, &'static str), ImageError> {
     // Non-blocking, so a FIFO cannot hang the open; then fstat the open fd.
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(path)
-        .map_err(|_| ImageError::NotFound)?;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    open.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    let mut file = open.open(path).map_err(|_| ImageError::NotFound)?;
     let meta = file.metadata().map_err(|_| ImageError::NotFound)?;
     if !meta.is_file() {
         return Err(ImageError::NotFound);

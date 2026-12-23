@@ -96,6 +96,11 @@ pub fn extra_env(
         return vec![pair("MDTERM_RENDER_CLAUDE", "0".into())];
     }
     let mut out = vec![pair("MDTERM_RENDER_CLAUDE", "1".into())];
+    // The shim is a sh script, and PATH there is `;`-separated (and often
+    // spelt `Path`): Windows gets no shim yet.
+    if cfg!(windows) {
+        return out;
+    }
     let get = |k: &str| inherited.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
     if shell.file_name().is_some_and(|n| n == "zsh") {
         let z = i.zdotdir.to_string_lossy().into_owned();

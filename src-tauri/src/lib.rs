@@ -32,6 +32,25 @@ impl Tabs {
     }
 }
 
+/// The shell a new tab starts, and the folder it starts in when none is given.
+#[cfg(unix)]
+fn default_shell() -> (String, String) {
+    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
+    (shell, std::env::var("HOME").unwrap_or_else(|_| "/".into()))
+}
+
+/// PowerShell 7 (`pwsh`) when it is installed, else Windows PowerShell,
+/// which every Windows has.
+#[cfg(windows)]
+fn default_shell() -> (String, String) {
+    let on_path = |exe: &str| {
+        std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(exe).is_file()))
+    };
+    let shell = if on_path("pwsh.exe") { "pwsh.exe" } else { "powershell.exe" };
+    let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into());
+    (shell.into(), home)
+}
+
 #[tauri::command(async)]
 fn tab_open(
     app: tauri::AppHandle,
@@ -42,10 +61,12 @@ fn tab_open(
     cols: u16,
     on_frame: Channel<TabFrame>,
 ) -> Result<u32, String> {
-    let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let (shell, home) = default_shell();
     let mut cmd = CommandBuilder::new(&shell);
+    #[cfg(unix)]
     cmd.arg("-l");
+    #[cfg(windows)]
+    cmd.arg("-NoLogo");
     cmd.cwd(cwd.filter(|c| std::path::Path::new(c).is_dir()).unwrap_or(home));
     cmd.env_clear();
     let inherited: Vec<(String, String)> = std::env::vars().collect();
