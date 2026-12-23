@@ -136,6 +136,8 @@ mod tests {
         (dir, i)
     }
 
+    // Windows gets no shim yet.
+    #[cfg(unix)]
     #[test]
     fn zsh_gets_zdotdir() {
         let (_d, i) = fixture();
@@ -150,6 +152,8 @@ mod tests {
         assert!(out.contains(&pair("MDTERM_USER_ZDOTDIR_SET", "1")));
     }
 
+    // Windows gets no shim yet.
+    #[cfg(unix)]
     #[test]
     fn bash_gets_shim_path() {
         let (_d, i) = fixture();
@@ -329,6 +333,8 @@ mod tests {
         assert_eq!(order.lines().collect::<Vec<_>>(), [".zprofile", ".zshrc", ".zlogin"], "{order}");
     }
 
+    // Windows gets no shim yet.
+    #[cfg(unix)]
     #[test]
     fn shim_removes_itself() {
         let (_d, i) = fixture();

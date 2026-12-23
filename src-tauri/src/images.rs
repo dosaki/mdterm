@@ -257,6 +257,8 @@ mod tests {
         Some(PathBuf::from(s))
     }
 
+    // Unix paths; Windows paths are not handled yet.
+    #[cfg(unix)]
     #[test]
     fn resolves_plain_paths() {
         assert_eq!(r("shot.png"), p("/w/shot.png"));
@@ -277,6 +279,8 @@ mod tests {
         assert_eq!(r("data:image/png;base64,AAAA"), None);
     }
 
+    // Unix paths; Windows paths are not handled yet.
+    #[cfg(unix)]
     #[test]
     fn refuses_remote_file_hosts_and_automounts() {
         assert_eq!(r("file://evil.host/x.png"), None);
@@ -305,6 +309,8 @@ mod tests {
         assert_eq!(r("/home/u/x.png"), p("/home/u/x.png"));
     }
 
+    // Unix paths; Windows paths are not handled yet.
+    #[cfg(unix)]
     #[test]
     fn resolves_encoded_and_bracketed_paths() {
         assert_eq!(r("my%20shot.png"), p("/w/my shot.png"));
@@ -328,6 +334,8 @@ mod tests {
         Reply { id: "1".into(), text: text.into(), cwd: "/w".into(), agent: "claude" }
     }
 
+    // Unix paths; Windows paths are not handled yet.
+    #[cfg(unix)]
     #[test]
     fn allowed_only_named() {
         let mut a = Allowed::default();
