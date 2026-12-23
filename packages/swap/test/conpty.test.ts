@@ -1,5 +1,5 @@
 /// <reference types="node" />
-// Trial for Windows: each recording in $CONPTY_DIR (written by the
+// The Windows check: each recording in $CONPTY_DIR (written by the
 // conpty_replay example) is a fixture played through the platform's
 // pseudo-terminal. Its replies must be found, with the same heights, as in
 // the fixture itself. Writes report.md beside them. Skipped without the

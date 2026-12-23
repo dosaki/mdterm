@@ -1,4 +1,4 @@
-//! Trial for Windows: plays a recorded Claude session through the same
+//! For the Windows check (.github/workflows/windows.yml): plays a recorded Claude session through the same
 //! pseudo-terminal the app opens (ConPTY on Windows, a pty elsewhere) and
 //! records what comes out of it, in the recording's own format.
 //!

@@ -1,10 +1,11 @@
-name: Windows trial
+name: Windows
 
-# Trial: does mdterm build on Windows, and do the covers still find
-# Claude's replies once its output has gone through ConPTY? Each recorded
-# session in the swap fixtures is played through the pseudo-terminal the
-# app opens, and the rows each reply lands on are compared with the
-# recording's. The report is on the run's summary page.
+# Every pull request: mdterm builds and its tests pass on Windows, and the
+# covers still find Claude's replies once its output has gone through
+# ConPTY. Each recorded session in the swap fixtures is played through the
+# pseudo-terminal the app opens, and the rows each reply lands on are
+# compared with the recording's; the table is on the run's summary page.
+# Nothing is bundled or published for Windows yet.
 on:
   pull_request:
 
@@ -12,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-trial-${{ github.ref }}
+  group: windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -48,8 +49,6 @@ jobs:
             target/debug/examples/conpty_replay "$f" "$RUNNER_TEMP/conpty/$(basename "$f")"
           done
       - name: Compare where the replies land
-        id: compare
-        continue-on-error: true
         env:
           CONPTY_DIR: ${{ runner.temp }}/conpty
         run: pnpm --filter @mdterm/swap exec vitest run test/conpty.test.ts
@@ -62,29 +61,12 @@ jobs:
           name: conpty-recordings
           path: ${{ runner.temp }}/conpty/*
       - name: Build the app
-        id: app
-        continue-on-error: true
         run: |
           pnpm build
           pnpm tauri build --debug --no-bundle
       - name: Rust tests
-        id: rust
-        continue-on-error: true
         run: cargo test --workspace
       - name: Web tests
-        id: web
-        continue-on-error: true
         run: |
           pnpm test
           pnpm -r test
-      - name: Outcomes
-        if: always()
-        run: |
-          {
-            echo "### Outcomes"
-            echo ""
-            echo "- Replies through ConPTY: ${{ steps.compare.outcome }}"
-            echo "- App build: ${{ steps.app.outcome }}"
-            echo "- Rust tests: ${{ steps.rust.outcome }}"
-            echo "- Web tests: ${{ steps.web.outcome }}"
-          } >> "$GITHUB_STEP_SUMMARY"

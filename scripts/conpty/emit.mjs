@@ -1,4 +1,4 @@
-// Trial for Windows: writes a spike recording's output to this terminal, as
+// For the Windows check: writes a spike recording's output to this terminal, as
 // Claude (a Node program) would, keeping its pauses up to 100 ms. At each
 // resize after the first it asks conpty_replay for one, through
 // <sync>/resize-<n>, and waits for <sync>/ack-<n>.
