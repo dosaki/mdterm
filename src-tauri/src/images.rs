@@ -362,6 +362,7 @@ mod tests {
         assert_eq!(load(&file(&d, "big.png", &big)), Err(ImageError::TooBig));
     }
 
+    #[cfg(unix)]
     #[test]
     fn load_does_not_hang_on_a_fifo() {
         let d = tempfile::tempdir().unwrap();
