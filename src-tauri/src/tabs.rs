@@ -155,6 +155,7 @@ pub fn spawn(
     let on_frame: OnFrame = Arc::new(on_frame);
     let pair = native_pty_system().openpty(size(rows, cols)).map_err(io_err)?;
     let child = pair.slave.spawn_command(cmd).map_err(io_err)?;
+    let shell = child.process_id();
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(io_err)?;
     let writer = pair.master.take_writer().map_err(io_err)?;
@@ -183,7 +184,7 @@ pub fn spawn(
     }
     {
         let (master, stop) = (master.clone(), stop.clone());
-        std::thread::spawn(move || agent_loop(master, activity, stop, on_frame));
+        std::thread::spawn(move || agent_loop(master, shell, activity, stop, on_frame));
     }
     Ok(Tab { master, input, child: Mutex::new(child), stop })
 }
@@ -199,8 +200,14 @@ struct Watched {
 /// `EVERY` and only after new output, checks the program in front. A new
 /// Claude gets its history sent, then a watch on its transcripts; anything
 /// else drops the watch. Ends with the tab, dropping the watch.
-fn agent_loop(master: Master, activity: Arc<Mutex<Activity>>, stop: Arc<AtomicBool>, on_frame: OnFrame) {
-    let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));
+///
+/// The program in front is the pty's foreground process group on Unix. On
+/// Windows, which has none, it is the nearest Claude under the shell
+/// (`shell`, its pid), and with no Claude there is no folder to report.
+fn agent_loop(master: Master, shell: Option<u32>, activity: Arc<Mutex<Activity>>, stop: Arc<AtomicBool>, on_frame: OnFrame) {
+    let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_else(|| "/".into()));
+    #[cfg(windows)]
+    let mut procs = procinfo::Procs::new();
     let mut last_check: Option<Instant> = None;
     let mut watched: Option<Watched> = None;
     while !stop.load(Ordering::Relaxed) {
@@ -217,16 +224,16 @@ fn agent_loop(master: Master, activity: Arc<Mutex<Activity>>, stop: Arc<AtomicBo
             continue;
         }
         last_check = Some(now);
-        // Windows has no foreground process group: spotting Claude there
-        // needs a walk of the shell's child processes (not done yet).
         #[cfg(unix)]
-        let pid = master.lock().ok().and_then(|m| m.process_group_leader());
-        #[cfg(not(unix))]
-        let pid: Option<i32> = {
-            let _ = &master;
-            None
+        let info = {
+            let _ = shell;
+            master.lock().ok().and_then(|m| m.process_group_leader()).and_then(procinfo::proc_info)
         };
-        let info = pid.and_then(procinfo::proc_info);
+        #[cfg(windows)]
+        let info = {
+            let _ = &master;
+            shell.zip(procs.as_mut()).and_then(|(sh, p)| p.find_under(sh, agent::is_claude))
+        };
         let cwd = info.as_ref().and_then(|p| p.cwd.clone());
         let cwd_text = cwd.as_ref().map(|c| c.to_string_lossy().into_owned());
         let Some(claude) = info.filter(agent::is_claude) else {
@@ -441,6 +448,41 @@ mod tests {
             }
         };
         assert_eq!(agent, "claude");
+        tab.close();
+    }
+
+    /// Claude found under the shell: a copy of ping named claude.exe, run by cmd.
+    #[cfg(windows)]
+    #[test]
+    fn agent_loop_reports_claude_under_the_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        let ping = std::path::Path::new(&std::env::var("SystemRoot").unwrap()).join(r"System32\PING.EXE");
+        std::fs::copy(ping, dir.path().join("claude.exe")).unwrap();
+        let mut cmd = CommandBuilder::new("cmd.exe");
+        cmd.args(["/c", "echo hi & claude.exe -n 8 127.0.0.1"]);
+        // Keeps the loop off the real ~/.claude/projects.
+        cmd.env("CLAUDE_CONFIG_DIR", dir.path());
+        cmd.cwd(dir.path());
+        let (tx, rx) = mpsc::channel();
+        let tab = spawn(cmd, 24, 80, move |f| {
+            let _ = tx.send(f);
+        })
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        let cwd = loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(TabFrame::Agent { agent: Some(a), cwd }) => {
+                    assert_eq!(a, "claude");
+                    break cwd;
+                }
+                Ok(_) => {}
+                Err(_) => panic!("no Agent frame naming Claude within 6 s"),
+            }
+        };
+        let want = dir.path().canonicalize().unwrap();
+        let got = std::path::PathBuf::from(cwd.expect("Claude's folder")).canonicalize().unwrap();
+        assert_eq!(got, want);
         tab.close();
     }
 }

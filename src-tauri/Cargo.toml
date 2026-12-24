@@ -27,3 +27,8 @@ percent-encoding = "2"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Spotting Claude on Windows: the shell's child processes, and their
+# command lines, folders and environments.
+[target.'cfg(windows)'.dependencies]
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }

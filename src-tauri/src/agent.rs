@@ -5,26 +5,32 @@ use std::path::{Path, PathBuf};
 
 use crate::procinfo::ProcInfo;
 
-fn base(s: &str) -> &str {
-    s.rsplit('/').next().unwrap_or(s)
+/// A program's name: the last part of its path, without a Windows `.exe`.
+fn name(s: &str) -> &str {
+    let base = s.rsplit(['/', '\\']).next().unwrap_or(s);
+    match base.len().checked_sub(4) {
+        Some(n) if base.is_char_boundary(n) && base[n..].eq_ignore_ascii_case(".exe") => &base[..n],
+        _ => base,
+    }
 }
 
 /// Claude's native binary (`claude`, or a version file such as `2.1.332` under
 /// `.../claude/versions/`), or node running `@anthropic-ai/claude-code`.
 pub fn is_claude(p: &ProcInfo) -> bool {
     let a0 = p.argv.first().map(String::as_str).unwrap_or("");
-    if base(a0).trim_start_matches('-') == "claude" {
+    if name(a0).trim_start_matches('-').eq_ignore_ascii_case("claude") {
         return true;
     }
-    let path = p.path.to_string_lossy();
+    // Windows paths are read with `/` too.
+    let path = p.path.to_string_lossy().replace('\\', "/");
     if path.contains("/claude/versions/") {
         return true;
     }
-    if base(a0) == "node" || base(&path) == "node" {
+    if name(a0).eq_ignore_ascii_case("node") || name(&path).eq_ignore_ascii_case("node") {
         // The script is the first non-flag argument; it must sit inside the package,
         // so `npm install -g @anthropic-ai/claude-code` and `npx ...` do not count.
         let script = p.argv.iter().skip(1).find(|a| !a.starts_with('-'));
-        return script.is_some_and(|a| a.contains("node_modules/@anthropic-ai/claude-code/"));
+        return script.is_some_and(|a| a.replace('\\', "/").contains("node_modules/@anthropic-ai/claude-code/"));
     }
     false
 }
@@ -76,6 +82,24 @@ mod tests {
         assert!(!is_claude(&info("/bin/zsh", &["zsh"], &[])));
         assert!(!is_claude(&info("/usr/bin/vim", &["vim"], &[])));
         assert!(!is_claude(&info("/usr/local/bin/node", &["node", "server.js"], &[])));
+    }
+
+    #[test]
+    fn is_claude_recognises_windows_paths() {
+        let exe = r"C:\Users\u\.local\bin\claude.exe";
+        assert!(is_claude(&info(exe, &[exe], &[])));
+        assert!(is_claude(&info(r"C:\x\Claude.EXE", &["Claude.EXE"], &[])));
+        assert!(is_claude(&info(r"C:\Users\u\.local\share\claude\versions\2.1.332", &["2.1.332"], &[])));
+        let node = r"C:\Program Files\nodejs\node.exe";
+        let cli = r"C:\Users\u\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\cli.js";
+        assert!(is_claude(&info(node, &["node", cli], &[])));
+        assert!(is_claude(&info(node, &[node, cli], &[])));
+        let npm = r"C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js";
+        assert!(!is_claude(&info(node, &[node, npm, "install", "-g", "@anthropic-ai/claude-code"], &[])));
+        let cmd = r"C:\WINDOWS\system32\cmd.exe";
+        assert!(!is_claude(&info(cmd, &[cmd, "/c", r"C:\Users\u\AppData\Roaming\npm\claude.cmd"], &[])));
+        assert!(!is_claude(&info(r"C:\x\pwsh.exe", &["pwsh.exe"], &[])));
+        assert!(!is_claude(&info(r"C:\x\claude.exe.bak", &["claude.exe.bak"], &[])));
     }
 
     #[test]

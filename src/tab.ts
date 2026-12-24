@@ -139,7 +139,7 @@ export class Tab {
   /** The program's own title, else the name of the folder it runs in. */
   title(): string {
     if (this.programTitle) return this.programTitle;
-    return this.cwd?.split("/").filter(Boolean).pop() ?? (this.cwd ? "/" : "");
+    return this.cwd?.split(/[\\/]/).filter(Boolean).pop() ?? (this.cwd ? "/" : "");
   }
 
   /** Raw view on or off: Claude's own text, or the rendered replies over it. */
