@@ -469,6 +469,7 @@ mod tests {
         })
         .unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(6);
+        let mut seen = String::new();
         let cwd = loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             match rx.recv_timeout(left) {
@@ -476,8 +477,27 @@ mod tests {
                     assert_eq!(a, "claude");
                     break cwd;
                 }
-                Ok(_) => {}
-                Err(_) => panic!("no Agent frame naming Claude within 6 s"),
+                Ok(TabFrame::Output { data }) => seen.push_str(&String::from_utf8_lossy(&STANDARD.decode(data).unwrap())),
+                Ok(f) => seen.push_str(&format!("\n[{f:?}]\n")),
+                Err(_) => {
+                    // DIAGNOSTIC (temporary): what ran under this test.
+                    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+                    let mut sys = sysinfo::System::new().unwrap();
+                    let k = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always).with_exe(UpdateKind::Always);
+                    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, k);
+                    let me = std::process::id();
+                    let tree: Vec<(u32, u32, u64)> =
+                        sys.processes().values().filter_map(|p| Some((p.pid().as_u32(), p.parent()?.as_u32(), p.start_time()))).collect();
+                    let mut dump = format!("me {me}\n");
+                    for pid in std::iter::once(me).chain(procinfo::descendants(me, &tree)) {
+                        let p = sys.process(sysinfo::Pid::from_u32(pid)).unwrap();
+                        dump.push_str(&format!("{pid} parent {:?} start {} exe {:?} cmd {:?}\n", p.parent(), p.start_time(), p.exe(), p.cmd()));
+                    }
+                    for p in sys.processes().values().filter(|p| p.name().to_string_lossy().to_lowercase().contains("claude")) {
+                        dump.push_str(&format!("named claude: {} parent {:?} start {}\n", p.pid(), p.parent(), p.start_time()));
+                    }
+                    panic!("no Agent frame naming Claude within 6 s\noutput: {seen:?}\n{dump}");
+                }
             }
         };
         let want = dir.path().canonicalize().unwrap();
