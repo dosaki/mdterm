@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { alnum, wanted } from "../src/normalise";
 import { START, assign, findHits, linesOf, type Lines } from "../src/match";
 import { replay } from "./replay";
 
-const fixture = (name: string) => new URL(`./fixtures/${name}.jsonl`, import.meta.url).pathname;
+const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}.jsonl`, import.meta.url));
 
 async function load(name: string, until?: number) {
   const { term, replies } = await replay(fixture(name), { until });

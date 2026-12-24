@@ -217,7 +217,15 @@ fn agent_loop(master: Master, activity: Arc<Mutex<Activity>>, stop: Arc<AtomicBo
             continue;
         }
         last_check = Some(now);
+        // Windows has no foreground process group: spotting Claude there
+        // needs a walk of the shell's child processes (not done yet).
+        #[cfg(unix)]
         let pid = master.lock().ok().and_then(|m| m.process_group_leader());
+        #[cfg(not(unix))]
+        let pid: Option<i32> = {
+            let _ = &master;
+            None
+        };
         let info = pid.and_then(procinfo::proc_info);
         let cwd = info.as_ref().and_then(|p| p.cwd.clone());
         let cwd_text = cwd.as_ref().map(|c| c.to_string_lossy().into_owned());

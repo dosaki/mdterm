@@ -1,0 +1,72 @@
+name: Windows
+
+# Every pull request: mdterm builds and its tests pass on Windows, and the
+# covers still find Claude's replies once its output has gone through
+# ConPTY. Each recorded session in the swap fixtures is played through the
+# pseudo-terminal the app opens, and the rows each reply lands on are
+# compared with the recording's; the table is on the run's summary page.
+# Nothing is bundled or published for Windows yet.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (x86_64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Windows version
+        run: cmd //c ver
+      - name: Play the recordings through ConPTY
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/conpty"
+          cargo build -p mdterm --example conpty_replay
+          for f in packages/swap/test/fixtures/*.jsonl; do
+            target/debug/examples/conpty_replay "$f" "$RUNNER_TEMP/conpty/$(basename "$f")"
+          done
+      - name: Compare where the replies land
+        env:
+          CONPTY_DIR: ${{ runner.temp }}/conpty
+        run: pnpm --filter @mdterm/swap exec vitest run test/conpty.test.ts
+      - name: Report
+        if: always()
+        run: cat "$RUNNER_TEMP/conpty/report.md" >> "$GITHUB_STEP_SUMMARY" || echo "no report" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conpty-recordings
+          path: ${{ runner.temp }}/conpty/*
+      - name: Build the app
+        run: |
+          pnpm build
+          pnpm tauri build --debug --no-bundle
+      - name: Rust tests
+        run: cargo test --workspace
+      - name: Web tests
+        run: |
+          pnpm test
+          pnpm -r test

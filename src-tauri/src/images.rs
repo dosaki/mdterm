@@ -2,6 +2,7 @@
 
 
 use std::collections::HashSet;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -188,11 +189,11 @@ fn sniff(head: &[u8]) -> Option<&'static str> {
 /// The file's bytes and its image type, judged by its first bytes.
 pub fn load(path: &Path) -> Result<(Vec<u8>, &'static str), ImageError> {
     // Non-blocking, so a FIFO cannot hang the open; then fstat the open fd.
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(path)
-        .map_err(|_| ImageError::NotFound)?;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    open.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    let mut file = open.open(path).map_err(|_| ImageError::NotFound)?;
     let meta = file.metadata().map_err(|_| ImageError::NotFound)?;
     if !meta.is_file() {
         return Err(ImageError::NotFound);
@@ -256,6 +257,8 @@ mod tests {
         Some(PathBuf::from(s))
     }
 
+    // Unix paths; Windows paths are not handled yet.
+    #[cfg(unix)]
     #[test]
     fn resolves_plain_paths() {
         assert_eq!(r("shot.png"), p("/w/shot.png"));
@@ -276,6 +279,8 @@ mod tests {
         assert_eq!(r("data:image/png;base64,AAAA"), None);
     }
 
+    // Unix paths; Windows paths are not handled yet.
+    #[cfg(unix)]
     #[test]
     fn refuses_remote_file_hosts_and_automounts() {
         assert_eq!(r("file://evil.host/x.png"), None);
@@ -304,6 +309,8 @@ mod tests {
         assert_eq!(r("/home/u/x.png"), p("/home/u/x.png"));
     }
 
+    // Unix paths; Windows paths are not handled yet.
+    #[cfg(unix)]
     #[test]
     fn resolves_encoded_and_bracketed_paths() {
         assert_eq!(r("my%20shot.png"), p("/w/my shot.png"));
@@ -327,6 +334,8 @@ mod tests {
         Reply { id: "1".into(), text: text.into(), cwd: "/w".into(), agent: "claude" }
     }
 
+    // Unix paths; Windows paths are not handled yet.
+    #[cfg(unix)]
     #[test]
     fn allowed_only_named() {
         let mut a = Allowed::default();
@@ -361,6 +370,7 @@ mod tests {
         assert_eq!(load(&file(&d, "big.png", &big)), Err(ImageError::TooBig));
     }
 
+    #[cfg(unix)]
     #[test]
     fn load_does_not_hang_on_a_fifo() {
         let d = tempfile::tempdir().unwrap();
