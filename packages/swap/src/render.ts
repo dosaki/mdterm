@@ -49,6 +49,8 @@ function sanitizer(): ReturnType<typeof DOMPurify> {
 /** Where an image's `src` points: a local file (the app loads it), the web (on a click), or anything else (never). */
 function sourceOf(src: string): "local" | "web" | "other" {
   if (src.startsWith("//")) return "web";
+  // A Windows drive (`C:\x.png`, `C:/x.png`), not a URL with the scheme `c`.
+  if (/^[a-z]:[\\/]/i.test(src)) return "local";
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(src)?.[1].toLowerCase();
   if (scheme === undefined) return src === "" ? "other" : "local";
   if (scheme === "file") return "local";
