@@ -1,3 +1,10 @@
+# 0.4.0
+
+## New
+
+- mdterm runs on Windows: each release has a Windows installer, `mdterm_<version>_x64-setup.exe`, that installs it for you without admin rights. Tabs open PowerShell, and Claude's replies show formatted, as on macOS and Linux. The installer is not signed yet, so the first time Windows says it protected your PC: choose More info, then Run anyway.
+- Pictures in replies load from Windows paths, such as `C:\shots\a.png` or `file:///C:/shots/a.png`.
+
 # 0.3.1
 
 ## Fixed
