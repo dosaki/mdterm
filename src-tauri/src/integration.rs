@@ -4,7 +4,8 @@
 //! define a `claude` function; this beats a PATH shim, because the user's
 //! `.zshrc` often puts its own directories first, and aliases that expand to
 //! `claude` still reach the function. Other shells get a `claude` shim first
-//! on `PATH`.
+//! on `PATH`. PowerShell (Windows) runs `powershell_script` after the user's
+//! profile, which defines a `claude` function.
 
 use std::fs;
 use std::io;
@@ -13,6 +14,8 @@ use std::path::{Path, PathBuf};
 pub struct Integration {
     pub zdotdir: PathBuf,
     pub shim_dir: PathBuf,
+    /// `{"tui":"default"}`, for PowerShell's `claude --settings <file>`.
+    pub claude_settings: PathBuf,
 }
 
 /// One of our zsh files: runs `head`, then the user's file of the same name
@@ -57,6 +60,59 @@ self=$(cd \"$(dirname \"$0\")\" && pwd)\n\
 PATH=$(printf '%s' \"$PATH\" | tr ':' '\\n' | grep -vxF \"$self\" | paste -sd: -)\n\
 exec claude --settings '{\"tui\":\"default\"}' \"$@\"\n";
 
+/// PowerShell's `claude` passes these settings as a file, not as JSON:
+/// Windows PowerShell (and PowerShell before 7.3) drops the double quotes
+/// from an argument it gives a program.
+const CLAUDE_SETTINGS: &str = "{\"tui\":\"default\"}\n";
+
+/// Run after the user's profile: a `claude` function that adds
+/// `--settings <file>`. A `claude` alias or function of the user's is kept
+/// as `_mdterm_user_claude`, which ours calls (an alias would otherwise win
+/// over any function). Without one, ours runs the first `claude` program on
+/// PATH (`claude.exe`, npm's `claude.cmd`), else a `claude.ps1`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn powershell_script(settings: &Path) -> String {
+    let s = settings.to_string_lossy().replace('\'', "''");
+    format!(
+        "\
+if (Test-Path alias:claude) {{
+  $mdtermTarget = (Get-Alias claude).Definition.Replace(\"'\", \"''\")
+  Remove-Item alias:claude -Force
+  Set-Item function:global:_mdterm_user_claude -Value ([scriptblock]::Create(\"& '$mdtermTarget' @args\"))
+  Remove-Variable mdtermTarget
+}} elseif (Test-Path function:claude) {{
+  Set-Item function:global:_mdterm_user_claude -Value (Get-Item function:claude).ScriptBlock
+}}
+if (Test-Path function:_mdterm_user_claude) {{
+  function global:claude {{ _mdterm_user_claude --settings '{s}' @args }}
+}} else {{
+  function global:claude {{
+    $c = @(Get-Command claude -CommandType Application -ErrorAction SilentlyContinue) + @(Get-Command claude -CommandType ExternalScript -ErrorAction SilentlyContinue) | Select-Object -First 1
+    if ($null -eq $c) {{ Write-Error 'claude: not found'; return }}
+    & $c --settings '{s}' @args
+  }}
+}}
+"
+    )
+}
+
+/// PowerShell's arguments after `-NoLogo` when Claude's replies are
+/// shown: stay open after running `powershell_script`. An encoded command
+/// needs no quoting and, unlike a script file, is allowed by every
+/// execution policy.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn powershell_args(i: &Integration) -> Vec<String> {
+    vec!["-NoExit".into(), "-EncodedCommand".into(), encode_powershell(&powershell_script(&i.claude_settings))]
+}
+
+/// `-EncodedCommand`'s form: the script as UTF-16LE, in base64.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn encode_powershell(script: &str) -> String {
+    use base64::Engine;
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
 fn write_atomic(path: &Path, content: &str, mode: u32) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, content)?;
@@ -70,7 +126,8 @@ fn write_atomic(path: &Path, content: &str, mode: u32) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-/// (Re)writes the files under `<data_dir>/shell/`: `zdotdir/` and `bin/`.
+/// (Re)writes the files under `<data_dir>/shell/`: `zdotdir/`, `bin/` and
+/// `claude-settings.json`.
 pub fn install(data_dir: &Path) -> io::Result<Integration> {
     let zdotdir = data_dir.join("shell").join("zdotdir");
     let shim_dir = data_dir.join("shell").join("bin");
@@ -81,7 +138,9 @@ pub fn install(data_dir: &Path) -> io::Result<Integration> {
     write_atomic(&zdotdir.join(".zshrc"), &zsh_file(".zshrc", ZSHRC_HEAD, ZSHRC_MIDDLE, ""), 0o644)?;
     write_atomic(&zdotdir.join(".zlogin"), &zsh_file(".zlogin", "", "", ZLOGIN_TAIL), 0o644)?;
     write_atomic(&shim_dir.join("claude"), SHIM, 0o755)?;
-    Ok(Integration { zdotdir, shim_dir })
+    let claude_settings = data_dir.join("shell").join("claude-settings.json");
+    write_atomic(&claude_settings, CLAUDE_SETTINGS, 0o644)?;
+    Ok(Integration { zdotdir, shim_dir, claude_settings })
 }
 
 /// The extra variables for a tab's shell (they win over the inherited ones).
@@ -96,8 +155,7 @@ pub fn extra_env(
         return vec![pair("MDTERM_RENDER_CLAUDE", "0".into())];
     }
     let mut out = vec![pair("MDTERM_RENDER_CLAUDE", "1".into())];
-    // The shim is a sh script, and PATH there is `;`-separated (and often
-    // spelt `Path`): Windows gets no shim yet.
+    // PowerShell gets its `claude` from `powershell_args` instead.
     if cfg!(windows) {
         return out;
     }
@@ -347,5 +405,50 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "OUT:|--settings {\"tui\":\"default\"} x\n");
+    }
+
+    #[test]
+    fn powershell_script_quotes_the_settings_path() {
+        let script = powershell_script(Path::new(r"C:\Users\it's me\s.json"));
+        assert!(script.contains(r"--settings 'C:\Users\it''s me\s.json' @args"));
+        let (_dir, i) = fixture();
+        assert_eq!(fs::read_to_string(&i.claude_settings).unwrap(), "{\"tui\":\"default\"}\n");
+        // UTF-16LE: "a" is 0x61 0x00.
+        assert_eq!(encode_powershell("a"), "YQA=");
+    }
+
+    /// Each PowerShell on the machine, with a `claude.cmd` on PATH that
+    /// prints its arguments, and with a user's own `claude` function or alias.
+    #[cfg(windows)]
+    #[test]
+    fn powershell_claude_gets_the_settings_file() {
+        let (dir, i) = fixture();
+        let bin = dir.path().join("fake");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("claude.cmd"), "@echo off\r\necho ARGS %*\r\n").unwrap();
+        let path = format!("{};{}", bin.display(), std::env::var("PATH").unwrap());
+        let settings = i.claude_settings.to_string_lossy().into_owned();
+        let shells: Vec<&str> = ["powershell.exe", "pwsh.exe"]
+            .into_iter()
+            .filter(|s| Command::new(s).args(["-NoProfile", "-Command", "exit 0"]).status().is_ok_and(|st| st.success()))
+            .collect();
+        assert!(!shells.is_empty(), "no PowerShell found");
+        let cases = [
+            ("", format!("ARGS --settings {settings} a \"b c\"")),
+            ("function claude { \"USER $args\" }", format!("USER --settings {settings} a b c")),
+            ("Set-Alias claude Write-Output", format!("--settings\n{settings}\na\nb c")),
+        ];
+        for shell in shells {
+            for (prelude, want) in &cases {
+                let script = format!("{prelude}\n{}\nclaude a 'b c'\n", powershell_script(&i.claude_settings));
+                let out = Command::new(shell)
+                    .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", &encode_powershell(&script)])
+                    .env("PATH", &path)
+                    .output()
+                    .unwrap();
+                let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+                assert!(text.contains(want.as_str()), "{shell} with {prelude:?}: {text:?}, stderr {:?}", String::from_utf8_lossy(&out.stderr));
+            }
+        }
     }
 }

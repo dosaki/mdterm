@@ -3,7 +3,9 @@ name: Build
 # Tests and builds mdterm on Linux and macOS in parallel, and keeps what
 # each built as run artifacts. Called by ci.yml for every pull request and
 # by release.yml for every push to main, which builds without the tests
-# (the pull request ran them); it never publishes anything itself.
+# (the pull request ran them); it never publishes anything itself. A
+# release also builds the Windows installer (windows.yml tests Windows on
+# every pull request).
 on:
   workflow_call:
     inputs:
@@ -255,5 +257,70 @@ jobs:
         if: ${{ !inputs.debug }}
         with:
           name: mdterm-macos-${{ matrix.arch }}
+          path: release/*
+          if-no-files-found: error
+
+  # The installer: NSIS, which installs for the current user without admin
+  # rights and is what the updater runs on Windows. It is not code-signed,
+  # so Windows warns before the first run. Releases only: windows.yml
+  # tests and builds a debug installer on every pull request.
+  windows:
+    name: Windows (x86_64)
+    if: ${{ !inputs.debug }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      # As on Linux and macOS: the update signatures, with the secrets set.
+      - name: Updater signing (releases with the secrets set)
+        if: inputs.sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$TAURI_UPDATER_PUBKEY" ]; then
+            echo "no updater secrets; building without update signatures"
+            exit 0
+          fi
+          sed -i.bak "s|UPDATER_PUBLIC_KEY_PLACEHOLDER|$TAURI_UPDATER_PUBKEY|" src-tauri/tauri.conf.json
+          rm -f src-tauri/tauri.conf.json.bak
+          echo "UPDATER=true" >> "$GITHUB_ENV"
+      - name: Build the installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "${UPDATER:-}" = "true" ]; then
+            pnpm tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            pnpm tauri build --bundles nsis
+          fi
+          mkdir -p release
+          cp target/release/bundle/nsis/*-setup.exe "release/mdterm_${version}_x64-setup.exe"
+          if [ "${UPDATER:-}" = "true" ]; then
+            cp target/release/bundle/nsis/*-setup.exe.sig "release/mdterm_${version}_x64-setup.exe.sig"
+          fi
+          ls -la release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mdterm-windows-x86_64
           path: release/*
           if-no-files-found: error

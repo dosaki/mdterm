@@ -20,6 +20,17 @@ describe("renderMarkdown", () => {
     expect(el.querySelector("img")?.getAttribute("src")).toBe("mdimg://localhost/work/shot.png");
   });
 
+  it("asks the app for images on a Windows drive", () => {
+    for (const src of ["C:\\shots\\a.png", "c:/shots/a.png", "file:///C:/shots/a.png"]) {
+      const imageUrl = vi.fn(() => "mdimg://localhost/x");
+      renderMarkdown(`![a](${src})`, reply, imageUrl);
+      expect(imageUrl, src).toHaveBeenCalledWith(src, reply);
+    }
+    const imageUrl = vi.fn(() => "nope");
+    renderMarkdown("![a](c:x.png)", reply, imageUrl);
+    expect(imageUrl, "a drive with no root").not.toHaveBeenCalled();
+  });
+
   it("null keeps the alt text", () => {
     const el = renderMarkdown("![a](shot.png)", reply, () => null);
     expect(el.querySelector("img")).toBeNull();

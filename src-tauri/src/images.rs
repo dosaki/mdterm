@@ -65,7 +65,9 @@ fn automounted(path: &Path) -> bool {
 pub fn resolve(src: &str, cwd: &Path) -> Option<PathBuf> {
     let src = src.trim();
     let src = src.strip_prefix('<').and_then(|s| s.strip_suffix('>')).unwrap_or(src);
-    let path = if let Some(s) = scheme(src) {
+    // On Windows `C:\x.png` is a path, not a URL with the scheme `C`.
+    let url = scheme(src).filter(|_| !(cfg!(windows) && starts_with_drive(src)));
+    let path = if let Some(s) = url {
         if !s.eq_ignore_ascii_case("file") {
             return None;
         }
@@ -77,7 +79,12 @@ pub fn resolve(src: &str, cwd: &Path) -> Option<PathBuf> {
         if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
             return None;
         }
-        PathBuf::from(decode(path)?)
+        let path = decode(path)?;
+        // `file:///C:/x.png`: the drive follows the URL's own `/`.
+        match path.strip_prefix('/').filter(|p| cfg!(windows) && starts_with_drive(p)) {
+            Some(p) => PathBuf::from(p),
+            None => PathBuf::from(path),
+        }
     } else {
         cwd.join(decode(src)?)
     };
@@ -92,6 +99,13 @@ pub fn resolve(src: &str, cwd: &Path) -> Option<PathBuf> {
         return None;
     }
     Some(path)
+}
+
+/// `C:\..` or `C:/..`: a Windows drive letter and the root after it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn starts_with_drive(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/')
 }
 
 /// Windows: the path starts with a drive letter (`C:\`). A network share
@@ -438,5 +452,27 @@ mod tests {
             assert_eq!(resolve(src, w), None, "{src}");
         }
         assert_eq!(resolve("x.png", Path::new(r"\\host\share")), None, "a share as the folder");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reads_drive_paths() {
+        let w = Path::new(r"C:\w");
+        let shot = Some(PathBuf::from(r"D:\pics\my shot.png"));
+        assert_eq!(resolve(r"D:\pics\my shot.png", w), shot);
+        assert_eq!(resolve("D:/pics/my shot.png", w), shot);
+        assert_eq!(resolve(r"<D:\pics\my shot.png>", w), shot);
+        assert_eq!(resolve("D:/pics/my%20shot.png", w), shot);
+        assert_eq!(resolve("file:///D:/pics/my%20shot.png", w), shot);
+        assert_eq!(resolve("file://localhost/D:/pics/my%20shot.png", w), shot);
+        assert_eq!(resolve(r"sub\x.png", w), Some(PathBuf::from(r"C:\w\sub\x.png")));
+        assert_eq!(resolve(r"D:\pics\..\secret.png", w), None);
+        assert_eq!(resolve("file://host/D:/x.png", w), None);
+        assert_eq!(resolve("D:x.png", w), None, "a drive with no root");
+        assert_eq!(resolve("https://e.x/p.png", w), None);
+        // A path named in a reply is served when asked for in either spelling.
+        let mut a = Allowed::default();
+        a.0.insert(resolve(r"D:\pics\my shot.png", w).unwrap());
+        assert!(a.contains(&resolve("file:///D:/pics/my%20shot.png", w).unwrap()));
     }
 }
