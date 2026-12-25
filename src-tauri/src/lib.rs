@@ -65,12 +65,17 @@ fn tab_open(
     let mut cmd = CommandBuilder::new(&shell);
     #[cfg(unix)]
     cmd.arg("-l");
+    let render = settings::load(&app).render_claude;
     #[cfg(windows)]
-    cmd.arg("-NoLogo");
+    {
+        cmd.arg("-NoLogo");
+        if let (true, Some(i)) = (render, integration.inner()) {
+            cmd.args(integration::powershell_args(i));
+        }
+    }
     cmd.cwd(cwd.filter(|c| std::path::Path::new(c).is_dir()).unwrap_or(home));
     cmd.env_clear();
     let inherited: Vec<(String, String)> = std::env::vars().collect();
-    let render = settings::load(&app).render_claude;
     let extra = match integration.inner() {
         Some(i) => integration::extra_env(i, std::path::Path::new(&shell), render, &inherited),
         None => Vec::new(),
