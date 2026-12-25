@@ -1,8 +1,8 @@
 name: Release
 
 # Every push to main whose version in src-tauri/tauri.conf.json has no
-# release yet builds Linux and macOS, without the tests (the pull request
-# ran them), and publishes v<version> with everything they built (`sh scripts/set-version.sh 0.3.0` sets the version
+# release yet builds Linux, macOS and Windows, without the tests (the pull
+# request ran them), and publishes v<version> with everything they built (`sh scripts/set-version.sh 0.3.0` sets the version
 # everywhere; see CLAUDE.md for when to bump it). The release's notes are
 # the top section of RELEASE_NOTES.md.
 on:

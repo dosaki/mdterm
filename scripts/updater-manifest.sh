@@ -15,7 +15,8 @@ platforms='{}'
 for pair in \
   "darwin-aarch64 mdterm_${v}_aarch64.app.tar.gz" \
   "darwin-x86_64 mdterm_${v}_x86_64.app.tar.gz" \
-  "linux-x86_64 mdterm_${v}_amd64.AppImage"; do
+  "linux-x86_64 mdterm_${v}_amd64.AppImage" \
+  "windows-x86_64 mdterm_${v}_x64-setup.exe"; do
   platform="${pair%% *}"
   asset="${pair#* }"
   for f in "$asset" "$asset.sig"; do

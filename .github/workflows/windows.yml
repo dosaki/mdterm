@@ -5,7 +5,8 @@ name: Windows
 # ConPTY. Each recorded session in the swap fixtures is played through the
 # pseudo-terminal the app opens, and the rows each reply lands on are
 # compared with the recording's; the table is on the run's summary page.
-# Nothing is bundled or published for Windows yet.
+# The debug installer it builds is kept on the run, for trying a pull
+# request on a Windows machine; releases build theirs in build.yml.
 on:
   pull_request:
 
@@ -60,10 +61,15 @@ jobs:
         with:
           name: conpty-recordings
           path: ${{ runner.temp }}/conpty/*
-      - name: Build the app
+      - name: Build the installer
         run: |
           pnpm build
-          pnpm tauri build --debug --no-bundle
+          pnpm tauri build --debug --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mdterm-windows-debug-installer
+          path: target/debug/bundle/nsis/*-setup.exe
+          if-no-files-found: error
       - name: Rust tests
         run: cargo test --workspace
       - name: Web tests
