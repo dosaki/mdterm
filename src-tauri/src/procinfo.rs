@@ -5,6 +5,8 @@
 //! `p_starttime` as `kinfo_proc`, and libc exposes it). Linux: `/proc/<pid>`;
 //! the start time is `/proc/<pid>/stat` field 22 (clock ticks since boot)
 //! divided by `sysconf(_SC_CLK_TCK)`, plus `btime` from `/proc/stat`. Reading another user's process fails and gives None.
+//! Windows has no foreground process group, so `Procs` (the `sysinfo` crate)
+//! looks through the processes under the shell instead.
 
 
 use std::path::PathBuf;
@@ -156,9 +158,87 @@ pub fn proc_info(pid: i32) -> Option<ProcInfo> {
     Some(ProcInfo { pid, path, argv, env, cwd, start })
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn proc_info(_pid: i32) -> Option<ProcInfo> {
     None
+}
+
+/// The processes under `root` (not `root` itself), from a list of
+/// `(pid, parent, start)`: nearest first and, at one depth, newest first.
+/// A process that started before its parent is not its child: Windows
+/// keeps a dead parent's pid in the child and gives that pid to new
+/// processes.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn descendants(root: u32, procs: &[(u32, u32, u64)]) -> Vec<u32> {
+    let start: std::collections::HashMap<u32, u64> = procs.iter().map(|&(p, _, s)| (p, s)).collect();
+    let mut seen = std::collections::HashSet::from([root]);
+    let mut out = Vec::new();
+    let mut level = vec![root];
+    while !level.is_empty() {
+        let mut next: Vec<(u32, u64)> = procs
+            .iter()
+            .filter(|&&(p, parent, s)| level.contains(&parent) && !seen.contains(&p) && start.get(&parent).is_none_or(|&ps| s >= ps))
+            .map(|&(p, _, s)| (p, s))
+            .collect();
+        next.sort_by_key(|&(_, s)| std::cmp::Reverse(s));
+        seen.extend(next.iter().map(|&(p, _)| p));
+        level = next.iter().map(|&(p, _)| p).collect();
+        out.extend(&level);
+    }
+    out
+}
+
+/// The machine's processes, kept between checks.
+#[cfg(windows)]
+pub struct Procs(sysinfo::System);
+
+#[cfg(windows)]
+impl Procs {
+    pub fn new() -> Option<Self> {
+        sysinfo::System::new().ok().map(Self)
+    }
+
+    /// The first process under `root` (in `descendants`' order) that `want`
+    /// accepts. `want` sees only its path and arguments; the one returned
+    /// has its environment and working directory too.
+    pub fn find_under(&mut self, root: u32, want: impl Fn(&ProcInfo) -> bool) -> Option<ProcInfo> {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+        // Every process comes with its parent and start time.
+        self.0.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        let tree: Vec<(u32, u32, u64)> = self
+            .0
+            .processes()
+            .values()
+            .filter_map(|p| Some((p.pid().as_u32(), p.parent()?.as_u32(), p.start_time())))
+            .collect();
+        let under: Vec<Pid> = descendants(root, &tree).into_iter().map(Pid::from_u32).collect();
+        if under.is_empty() {
+            return None;
+        }
+        let names = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always).with_exe(UpdateKind::Always);
+        self.0.refresh_processes_specifics(ProcessesToUpdate::Some(&under), false, names);
+        let pick = under.into_iter().find(|&pid| self.info(pid).is_some_and(|i| want(&i)))?;
+        let all = names.with_environ(UpdateKind::Always).with_cwd(UpdateKind::Always);
+        self.0.refresh_processes_specifics(ProcessesToUpdate::Some(&[pick]), false, all);
+        self.info(pick)
+    }
+
+    fn info(&self, pid: sysinfo::Pid) -> Option<ProcInfo> {
+        let p = self.0.process(pid)?;
+        let text = |o: &std::ffi::OsString| o.to_string_lossy().into_owned();
+        Some(ProcInfo {
+            pid: pid.as_u32() as i32,
+            path: p.exe().map(PathBuf::from).unwrap_or_default(),
+            argv: p.cmd().iter().map(text).collect(),
+            env: p
+                .environ()
+                .iter()
+                .filter_map(|e| text(e).split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+                .collect(),
+            cwd: p.cwd().map(PathBuf::from),
+            start: std::time::UNIX_EPOCH + std::time::Duration::from_secs(p.start_time()),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -206,6 +286,19 @@ mod tests {
         assert_eq!(parse_stat_starttime(line), Some(987654));
         assert_eq!(parse_stat_starttime("1 (x) S 1 2"), None);
         assert_eq!(parse_stat_starttime("no parens"), None);
+    }
+
+    #[test]
+    fn descendants_are_nearest_then_newest() {
+        // 10 is the shell: 11 and 12 are its children (12 newer), 13 is
+        // 11's. 20 is not under it, and 14 names 10 as its parent but
+        // started before it (10's pid was reused).
+        let procs = [(10, 1, 100), (11, 10, 110), (12, 10, 120), (13, 11, 130), (20, 1, 105), (14, 10, 90)];
+        assert_eq!(descendants(10, &procs), [12, 11, 13]);
+        assert_eq!(descendants(13, &procs), Vec::<u32>::new());
+        assert_eq!(descendants(99, &procs), Vec::<u32>::new());
+        // A loop of parents ends.
+        assert_eq!(descendants(1, &[(2, 3, 0), (3, 2, 0), (4, 1, 0)]), [4]);
     }
 
     #[cfg(unix)]

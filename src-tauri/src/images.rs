@@ -88,10 +88,26 @@ pub fn resolve(src: &str, cwd: &Path) -> Option<PathBuf> {
     if comps.any(|c| c == Component::ParentDir) {
         return None;
     }
-    if automounted(&path) {
+    if automounted(&path) || !on_a_drive(&path) {
         return None;
     }
     Some(path)
+}
+
+/// Windows: the path starts with a drive letter (`C:\`). A network share
+/// (`\\host\share`, `//host/share`, `\\?\UNC\..`) is refused, because opening
+/// it connects to that host and offers it the user's Windows sign-in; so
+/// is a device (`\\.\pipe\..`) and a `\\?\` path, in which `..` is not
+/// read as the folder above. A network drive mapped to a letter still
+/// counts as a drive.
+#[cfg(windows)]
+fn on_a_drive(path: &Path) -> bool {
+    matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)))
+}
+
+#[cfg(not(windows))]
+fn on_a_drive(_: &Path) -> bool {
+    true
 }
 
 /// The source of every `![..](..)` and `<img src=..>` in the Markdown.
@@ -403,5 +419,24 @@ mod tests {
         assert_eq!(ok.headers()["x-content-type-options"], "nosniff");
         assert_eq!(respond(&a, &url("other.png")).status(), 404);
         assert_eq!(respond(&a, &url("../x.png")).status(), 404);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_refuses_shares_and_devices() {
+        let w = Path::new(r"C:\w");
+        assert_eq!(resolve("shot.png", w), Some(PathBuf::from(r"C:\w\shot.png")));
+        for src in [
+            r"\\host\share\x.png",
+            "//host/share/x.png",
+            "%5C%5Chost%5Cshare%5Cx.png",
+            "file:////host/share/x.png",
+            r"\\?\UNC\host\share\x.png",
+            r"\\?\C:\w\..\x.png",
+            r"\\.\pipe\x",
+        ] {
+            assert_eq!(resolve(src, w), None, "{src}");
+        }
+        assert_eq!(resolve("x.png", Path::new(r"\\host\share")), None, "a share as the folder");
     }
 }
