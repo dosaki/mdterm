@@ -463,6 +463,15 @@ mod tests {
         // Keeps the loop off the real ~/.claude/projects.
         cmd.env("CLAUDE_CONFIG_DIR", dir.path());
         cmd.cwd(dir.path());
+        // Where Claude keeps this folder's transcript: its slug is made
+        // from the folder as Node gives it, with no trailing backslash.
+        let projects = dir.path().join("projects").join(agent::slug(dir.path()));
+        std::fs::create_dir_all(&projects).unwrap();
+        std::fs::write(
+            projects.join("s.jsonl"),
+            "{\"type\":\"assistant\",\"uuid\":\"u\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"cwd\":\"x\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n",
+        )
+        .unwrap();
         let (tx, rx) = mpsc::channel();
         let tab = spawn(cmd, 24, 80, move |f| {
             let _ = tx.send(f);
@@ -470,13 +479,15 @@ mod tests {
         .unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(6);
         let mut seen = String::new();
-        let cwd = loop {
+        let mut cwd = None;
+        let reply = loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             match rx.recv_timeout(left) {
-                Ok(TabFrame::Agent { agent: Some(a), cwd }) => {
+                Ok(TabFrame::Agent { agent: Some(a), cwd: c }) => {
                     assert_eq!(a, "claude");
-                    break cwd;
+                    cwd = c;
                 }
+                Ok(TabFrame::Reply { reply }) => break reply,
                 Ok(TabFrame::Output { data }) => {
                     let text = String::from_utf8_lossy(&STANDARD.decode(data).unwrap()).into_owned();
                     // ConPTY shows nothing until its cursor query is
@@ -487,12 +498,14 @@ mod tests {
                     seen.push_str(&text);
                 }
                 Ok(_) => {}
-                Err(_) => panic!("no Agent frame naming Claude within 6 s; output: {seen:?}"),
+                Err(_) => panic!("no reply from Claude's transcript within 6 s; folder {cwd:?}; output: {seen:?}"),
             }
         };
+        assert_eq!(reply.text, "hello");
+        let cwd = cwd.expect("Claude's folder");
+        assert!(!cwd.ends_with(['\\', '/']), "{cwd}");
         let want = dir.path().canonicalize().unwrap();
-        let got = std::path::PathBuf::from(cwd.expect("Claude's folder")).canonicalize().unwrap();
-        assert_eq!(got, want);
+        assert_eq!(std::path::PathBuf::from(cwd).canonicalize().unwrap(), want);
         tab.close();
     }
 }
