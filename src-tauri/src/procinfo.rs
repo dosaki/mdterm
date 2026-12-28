@@ -235,7 +235,9 @@ impl Procs {
                 .iter()
                 .filter_map(|e| text(e).split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
                 .collect(),
-            cwd: p.cwd().map(PathBuf::from),
+            // Windows keeps the folder with a trailing backslash; Claude
+            // names its transcript folder from it without one.
+            cwd: p.cwd().map(|c| c.components().collect()),
             start: std::time::UNIX_EPOCH + std::time::Duration::from_secs(p.start_time()),
         })
     }
