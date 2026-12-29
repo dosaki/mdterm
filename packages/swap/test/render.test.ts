@@ -139,6 +139,32 @@ describe("renderMarkdown", () => {
     expect(a.getAttribute("target")).toBe("_blank");
     expect(a.getAttribute("rel")).toBe("noopener");
   });
+
+  it("a picture that loads later shows when its URL arrives", async () => {
+    let give!: (u: string | null) => void;
+    const el = renderMarkdown("![a](/x/a.png)", reply, () => new Promise((r) => (give = r)));
+    const img = el.querySelector("img")!;
+    expect(img.getAttribute("src")).toBeNull();
+    give("data:image/png;base64,AA");
+    await Promise.resolve();
+    expect(el.querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,AA");
+  });
+
+  it("a picture that resolves to null keeps the alt text", async () => {
+    const el = renderMarkdown("![alt](/x/a.png)", reply, () => Promise.resolve(null));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(el.querySelector("img")).toBeNull();
+    expect(el.querySelector(".swap-alt")!.textContent).toBe("alt");
+  });
+
+  it("a rejected picture keeps the alt text", async () => {
+    const el = renderMarkdown("![alt](/x/a.png)", reply, () => Promise.reject(new Error("x")));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(el.querySelector("img")).toBeNull();
+    expect(el.querySelector(".swap-alt")!.textContent).toBe("alt");
+  });
 });
 
 /** Every attribute in `el` that would fetch from the web, as `tag attr=value`. */

@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { coverSelection } from "./selection";
+import { coverSelection } from "../src/selection";
 
 function pane(): { root: HTMLElement; cover: HTMLElement; rows: HTMLElement } {
   const root = document.createElement("div");

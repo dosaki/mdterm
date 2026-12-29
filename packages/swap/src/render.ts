@@ -96,14 +96,26 @@ export function renderMarkdown(text: string, reply: Reply, imageUrl: SwapOptions
       continue;
     }
     const url = source === "local" ? imageUrl(src, reply) : null;
-    if (url === null) {
-      const span = document.createElement("span");
-      span.className = "swap-alt";
-      span.textContent = alt;
-      img.replaceWith(span);
-    } else img.replaceWith(image(url, alt));
+    if (url instanceof Promise) {
+      // The picture is put in place now and gets its source when the app has it.
+      const pending = document.createElement("img");
+      pending.alt = alt;
+      img.replaceWith(pending);
+      url.then(
+        (u) => (u === null ? pending.replaceWith(altText(alt)) : (pending.src = u)),
+        () => pending.replaceWith(altText(alt)),
+      );
+    } else if (url === null) img.replaceWith(altText(alt));
+    else img.replaceWith(image(url, alt));
   }
   return box;
+}
+
+function altText(alt: string): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className = "swap-alt";
+  span.textContent = alt;
+  return span;
 }
 
 function image(src: string, alt: string): HTMLImageElement {
