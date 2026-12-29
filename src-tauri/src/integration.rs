@@ -5,7 +5,8 @@
 //! `.zshrc` often puts its own directories first, and aliases that expand to
 //! `claude` still reach the function. Other shells get a `claude` shim first
 //! on `PATH`. PowerShell (Windows) runs `powershell_script` after the user's
-//! profile, which defines a `claude` function.
+//! profile, which defines a `claude` function (and a `prompt` that keeps
+//! the tab's folder up to date).
 
 use std::fs;
 use std::io;
@@ -15,6 +16,7 @@ pub struct Integration {
     pub zdotdir: PathBuf,
     pub shim_dir: PathBuf,
     /// `{"tui":"default"}`, for PowerShell's `claude --settings <file>`.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub claude_settings: PathBuf,
 }
 
@@ -96,13 +98,30 @@ if (Test-Path function:_mdterm_user_claude) {{
     )
 }
 
-/// PowerShell's arguments after `-NoLogo` when Claude's replies are
-/// shown: stay open after running `powershell_script`. An encoded command
-/// needs no quoting and, unlike a script file, is allowed by every
-/// execution policy.
+/// Run after the user's profile: a `prompt` that runs the user's, then
+/// moves PowerShell's working folder to its location, which is where the
+/// tab reads its folder from. (`cd` alone changes only the location.)
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn powershell_args(i: &Integration) -> Vec<String> {
-    vec!["-NoExit".into(), "-EncodedCommand".into(), encode_powershell(&powershell_script(&i.claude_settings))]
+const POWERSHELL_FOLDER: &str = "\
+$global:_mdterm_prompt = $function:prompt
+function global:prompt {
+  $p = & $global:_mdterm_prompt
+  if ($PWD.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $PWD.ProviderPath } catch {} }
+  $p
+}
+";
+
+/// PowerShell's arguments after `-NoLogo`: stay open after running
+/// `POWERSHELL_FOLDER`, and `powershell_script` with Claude's `settings`
+/// when Claude's replies are shown. An encoded command needs no quoting
+/// and, unlike a script file, is allowed by every execution policy.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn powershell_args(settings: Option<&Path>) -> Vec<String> {
+    let mut script = POWERSHELL_FOLDER.to_string();
+    if let Some(s) = settings {
+        script.push_str(&powershell_script(s));
+    }
+    vec!["-NoExit".into(), "-EncodedCommand".into(), encode_powershell(&script)]
 }
 
 /// `-EncodedCommand`'s form: the script as UTF-16LE, in base64.
@@ -415,6 +434,38 @@ mod tests {
         assert_eq!(fs::read_to_string(&i.claude_settings).unwrap(), "{\"tui\":\"default\"}\n");
         // UTF-16LE: "a" is 0x61 0x00.
         assert_eq!(encode_powershell("a"), "YQA=");
+    }
+
+    /// The prompt moves PowerShell's working folder to its location, and
+    /// gives the same text as the user's prompt, which still sees `$?`.
+    #[cfg(windows)]
+    #[test]
+    fn powershell_prompt_moves_the_working_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let quoted = dir.path().to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "function prompt {{ \"USER $? \" }}\n\
+             Get-Item nope -ErrorAction SilentlyContinue\n\
+             \"A=$(prompt)\"\n\
+             {POWERSHELL_FOLDER}\n\
+             Set-Location '{quoted}'\n\
+             Get-Item nope -ErrorAction SilentlyContinue\n\
+             \"B=$(prompt)\"\n\
+             \"D=$([Environment]::CurrentDirectory)\"\n"
+        );
+        for shell in ["powershell.exe", "pwsh.exe"] {
+            let Ok(out) = Command::new(shell)
+                .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", &encode_powershell(&script)])
+                .output()
+            else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+            let line = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)).unwrap_or_else(|| panic!("{shell}: no {k} in {text:?}, stderr {:?}", String::from_utf8_lossy(&out.stderr))).to_string();
+            assert!(line("A=").starts_with("USER "), "{shell}: {text:?}");
+            assert_eq!(line("B="), line("A="), "{shell}");
+            assert_eq!(Path::new(&line("D=")).canonicalize().unwrap(), dir.path().canonicalize().unwrap(), "{shell}");
+        }
     }
 
     /// Each PowerShell on the machine, with a `claude.cmd` on PATH that
