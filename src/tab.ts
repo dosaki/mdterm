@@ -2,14 +2,13 @@ import { FitAddon } from "@xterm/addon-fit";
 import { ImageAddon } from "@xterm/addon-image";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { attach, type Reply, type SwapHandle } from "@mdterm/swap";
+import { attach, coverSelection, type Reply, type SwapHandle } from "@mdterm/swap";
 import "@mdterm/swap/styles.css";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { closeTab, decode, openTab, resizeTab, writeTab, type TabFrame } from "./backend";
 import { appKey, type AppAction } from "./keys";
 import { openLink } from "./links";
-import { coverSelection } from "./selection";
 import { currentTheme, onThemeChange } from "./theme";
 import { ownTitle } from "./title";
 

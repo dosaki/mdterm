@@ -4,6 +4,7 @@ import { alnum, wanted, type Wanted } from "./normalise";
 import { Overlay, short, type Block } from "./overlay";
 
 export { renderMarkdown } from "./render";
+export { coverSelection } from "./selection";
 
 export interface Reply {
   /** Stable: the transcript entry's uuid, ":" and the text block's index. */
@@ -16,8 +17,8 @@ export interface Reply {
 }
 
 export interface SwapOptions {
-  /** The URL to load an image from, given its `src` exactly as the Markdown wrote it; null shows its alt text. */
-  imageUrl(src: string, reply: Reply): string | null;
+  /** The URL to load an image from, given its `src` exactly as the Markdown wrote it; null shows its alt text. A promise puts the picture in place at once and gives it its source when it settles (null or a rejection shows the alt text). */
+  imageUrl(src: string, reply: Reply): string | null | Promise<string | null>;
   onLog?(line: string): void;
   /** How many covers are showing, for the badge. */
   onCount?(rendered: number): void;
