@@ -1,3 +1,10 @@
+# 0.4.1
+
+## Fixed
+
+- On Windows, Claude's replies now show formatted. In 0.4.0 they stayed as plain terminal text, because mdterm looked for Claude's replies in the wrong folder.
+- On Windows, a PowerShell tab is named after its folder, as on macOS and Linux, instead of PowerShell's path (`C:\windows\System32\WindowsPowerShell\…`). A new tab opens in the same folder as the tab you are in.
+
 # 0.4.0
 
 ## New

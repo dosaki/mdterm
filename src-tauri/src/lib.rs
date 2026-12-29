@@ -69,9 +69,8 @@ fn tab_open(
     #[cfg(windows)]
     {
         cmd.arg("-NoLogo");
-        if let (true, Some(i)) = (render, integration.inner()) {
-            cmd.args(integration::powershell_args(i));
-        }
+        let settings = integration.inner().as_ref().filter(|_| render).map(|i| i.claude_settings.as_path());
+        cmd.args(integration::powershell_args(settings));
     }
     cmd.cwd(cwd.filter(|c| std::path::Path::new(c).is_dir()).unwrap_or(home));
     cmd.env_clear();

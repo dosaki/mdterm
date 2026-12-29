@@ -203,7 +203,8 @@ struct Watched {
 ///
 /// The program in front is the pty's foreground process group on Unix. On
 /// Windows, which has none, it is the nearest Claude under the shell
-/// (`shell`, its pid), and with no Claude there is no folder to report.
+/// (`shell`, its pid), else the shell itself, whose working folder our
+/// PowerShell prompt keeps where the shell is.
 fn agent_loop(master: Master, shell: Option<u32>, activity: Arc<Mutex<Activity>>, stop: Arc<AtomicBool>, on_frame: OnFrame) {
     let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_else(|| "/".into()));
     #[cfg(windows)]
@@ -232,7 +233,7 @@ fn agent_loop(master: Master, shell: Option<u32>, activity: Arc<Mutex<Activity>>
         #[cfg(windows)]
         let info = {
             let _ = &master;
-            shell.zip(procs.as_mut()).and_then(|(sh, p)| p.find_under(sh, agent::is_claude))
+            shell.zip(procs.as_mut()).and_then(|(sh, p)| p.find_under(sh, agent::is_claude).or_else(|| p.get(sh)))
         };
         let cwd = info.as_ref().and_then(|p| p.cwd.clone());
         let cwd_text = cwd.as_ref().map(|c| c.to_string_lossy().into_owned());
@@ -463,6 +464,15 @@ mod tests {
         // Keeps the loop off the real ~/.claude/projects.
         cmd.env("CLAUDE_CONFIG_DIR", dir.path());
         cmd.cwd(dir.path());
+        // Where Claude keeps this folder's transcript: its slug is made
+        // from the folder as Node gives it, with no trailing backslash.
+        let projects = dir.path().join("projects").join(agent::slug(dir.path()));
+        std::fs::create_dir_all(&projects).unwrap();
+        std::fs::write(
+            projects.join("s.jsonl"),
+            "{\"type\":\"assistant\",\"uuid\":\"u\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"cwd\":\"x\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n",
+        )
+        .unwrap();
         let (tx, rx) = mpsc::channel();
         let tab = spawn(cmd, 24, 80, move |f| {
             let _ = tx.send(f);
@@ -470,13 +480,15 @@ mod tests {
         .unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(6);
         let mut seen = String::new();
-        let cwd = loop {
+        let mut cwd = None;
+        let reply = loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             match rx.recv_timeout(left) {
-                Ok(TabFrame::Agent { agent: Some(a), cwd }) => {
+                Ok(TabFrame::Agent { agent: Some(a), cwd: c }) => {
                     assert_eq!(a, "claude");
-                    break cwd;
+                    cwd = c;
                 }
+                Ok(TabFrame::Reply { reply }) => break reply,
                 Ok(TabFrame::Output { data }) => {
                     let text = String::from_utf8_lossy(&STANDARD.decode(data).unwrap()).into_owned();
                     // ConPTY shows nothing until its cursor query is
@@ -487,12 +499,58 @@ mod tests {
                     seen.push_str(&text);
                 }
                 Ok(_) => {}
-                Err(_) => panic!("no Agent frame naming Claude within 6 s; output: {seen:?}"),
+                Err(_) => panic!("no reply from Claude's transcript within 6 s; folder {cwd:?}; output: {seen:?}"),
             }
         };
+        assert_eq!(reply.text, "hello");
+        let cwd = cwd.expect("Claude's folder");
+        assert!(!cwd.ends_with(['\\', '/']), "{cwd}");
         let want = dir.path().canonicalize().unwrap();
-        let got = std::path::PathBuf::from(cwd.expect("Claude's folder")).canonicalize().unwrap();
-        assert_eq!(got, want);
+        assert_eq!(std::path::PathBuf::from(cwd).canonicalize().unwrap(), want);
+        tab.close();
+    }
+
+    /// With no Claude, the folder is the shell's own, and follows a `cd`.
+    #[cfg(windows)]
+    #[test]
+    fn agent_loop_reports_the_shells_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let mut cmd = CommandBuilder::new("powershell.exe");
+        cmd.args(["-NoLogo", "-NoProfile"]);
+        cmd.args(crate::integration::powershell_args(None));
+        cmd.cwd(dir.path());
+        let (tx, rx) = mpsc::channel();
+        let tab = spawn(cmd, 24, 80, move |f| {
+            let _ = tx.send(f);
+        })
+        .unwrap();
+        let want = sub.canonicalize().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut seen = String::new();
+        let mut folders = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(TabFrame::Agent { agent: None, cwd: Some(c) }) => {
+                    if std::path::Path::new(&c).canonicalize().is_ok_and(|c| c == want) {
+                        break;
+                    }
+                    folders.push(c);
+                }
+                Ok(TabFrame::Output { data }) => {
+                    let text = String::from_utf8_lossy(&STANDARD.decode(data).unwrap()).into_owned();
+                    if text.contains("\x1b[6n") {
+                        tab.write(b"\x1b[1;1R").unwrap();
+                        tab.write(b"cd sub\r").unwrap();
+                    }
+                    seen.push_str(&text);
+                }
+                Ok(_) => {}
+                Err(_) => panic!("the folder never became {want:?}; it was {folders:?}; output: {seen:?}"),
+            }
+        }
         tab.close();
     }
 }

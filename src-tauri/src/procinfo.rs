@@ -218,9 +218,20 @@ impl Procs {
         let names = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always).with_exe(UpdateKind::Always);
         self.0.refresh_processes_specifics(ProcessesToUpdate::Some(&under), false, names);
         let pick = under.into_iter().find(|&pid| self.info(pid).is_some_and(|i| want(&i)))?;
-        let all = names.with_environ(UpdateKind::Always).with_cwd(UpdateKind::Always);
-        self.0.refresh_processes_specifics(ProcessesToUpdate::Some(&[pick]), false, all);
-        self.info(pick)
+        self.get(pick.as_u32())
+    }
+
+    /// The process `pid`, read afresh, with its environment and working
+    /// directory.
+    pub fn get(&mut self, pid: u32) -> Option<ProcInfo> {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+        let all = ProcessRefreshKind::nothing()
+            .with_cmd(UpdateKind::Always)
+            .with_exe(UpdateKind::Always)
+            .with_environ(UpdateKind::Always)
+            .with_cwd(UpdateKind::Always);
+        self.0.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), false, all);
+        self.info(Pid::from_u32(pid))
     }
 
     fn info(&self, pid: sysinfo::Pid) -> Option<ProcInfo> {
@@ -235,7 +246,9 @@ impl Procs {
                 .iter()
                 .filter_map(|e| text(e).split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
                 .collect(),
-            cwd: p.cwd().map(PathBuf::from),
+            // Windows keeps the folder with a trailing backslash; Claude
+            // names its transcript folder from it without one.
+            cwd: p.cwd().map(|c| c.components().collect()),
             start: std::time::UNIX_EPOCH + std::time::Duration::from_secs(p.start_time()),
         })
     }

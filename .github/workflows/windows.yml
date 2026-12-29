@@ -76,3 +76,11 @@ jobs:
         run: |
           pnpm test
           pnpm -r test
+      - name: The app opens no console window
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          # The PE header's subsystem: 2 is a windowed program, 3 a console one.
+          $b = [IO.File]::ReadAllBytes("target/debug/mdterm.exe")
+          $sub = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3c) + 0x5c)
+          if ($sub -ne 2) { throw "mdterm.exe has subsystem $sub, so it opens a console window" }

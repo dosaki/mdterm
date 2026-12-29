@@ -11,6 +11,7 @@ import { appKey, type AppAction } from "./keys";
 import { openLink } from "./links";
 import { coverSelection } from "./selection";
 import { currentTheme, onThemeChange } from "./theme";
+import { ownTitle } from "./title";
 
 const MAC = navigator.platform.toLowerCase().includes("mac");
 const encoder = new TextEncoder();
@@ -82,7 +83,7 @@ export class Tab {
       if (this.term.hasSelection() && coverSelection(this.el)) window.getSelection()?.removeAllRanges();
     });
     this.term.onTitleChange((t) => {
-      this.programTitle = t;
+      this.programTitle = ownTitle(t);
       this.events.onTitle(this.title());
     });
     this.term.onResize(({ rows, cols }) => {
