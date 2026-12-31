@@ -60,6 +60,16 @@ body {
 .tab-button.active {
   background: var(--tab-active);
 }
+.tab-close {
+  margin-left: 2px;
+  padding: 0 4px;
+  border-radius: 3px;
+  opacity: 0.5;
+}
+.tab-close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--bar-fg) 18%, transparent);
+}
 .tab-badge {
   font-size: 10px;
   opacity: 0.7;

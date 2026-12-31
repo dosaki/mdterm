@@ -59,8 +59,23 @@ export class Tabs {
     const badge = document.createElement("span");
     badge.className = "tab-badge";
     badge.hidden = true;
-    button.append(label, badge);
+    // A span: a button cannot hold another button.
+    const close = document.createElement("span");
+    close.className = "tab-close";
+    close.textContent = "×";
+    close.title = "Close tab";
+    close.setAttribute("role", "button");
+    close.setAttribute("aria-label", "Close tab");
+    close.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.close(entry);
+    });
+    button.append(label, badge, close);
     button.addEventListener("click", () => this.select(entry));
+    // A middle click closes the tab, as in a browser.
+    button.addEventListener("auxclick", (e) => {
+      if (e.button === 1) this.close(entry);
+    });
     Object.assign(entry, { tab, button, label, badge });
     this.entries.push(entry);
     this.strip.appendChild(button);

@@ -7,12 +7,12 @@ import "@mdterm/swap/styles.css";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { closeTab, decode, openTab, resizeTab, writeTab, type TabFrame } from "./backend";
-import { appKey, type AppAction } from "./keys";
+import { appKey, osOf, type AppAction } from "./keys";
 import { openLink } from "./links";
 import { currentTheme, onThemeChange } from "./theme";
 import { ownTitle } from "./title";
 
-const MAC = navigator.platform.toLowerCase().includes("mac");
+const OS = osOf(navigator.platform);
 const encoder = new TextEncoder();
 
 export type TabEvents = {
@@ -159,6 +159,13 @@ export class Tab {
     if (text) void writeText(text);
   }
 
+  /** Drops the selection, in a cover or the terminal, and gives the terminal the focus. */
+  private unselect(): void {
+    window.getSelection()?.removeAllRanges();
+    this.term.clearSelection();
+    this.term.focus();
+  }
+
   paste(): void {
     void readText().then((t) => t && this.term.paste(t));
   }
@@ -214,11 +221,15 @@ export class Tab {
   /** Returns false when the app handles the key and xterm must not. */
   private key(ev: KeyboardEvent): boolean {
     if (ev.type !== "keydown") return true;
-    const action = appKey(ev, MAC);
+    const selected = !!coverSelection(this.el) || this.term.hasSelection();
+    const action = appKey(ev, OS, selected);
     if (action === null) return true;
     ev.preventDefault();
     if (action === "copy") {
       this.copy();
+      // Windows' Ctrl+C copies once, as in Windows Terminal: the next one
+      // goes to the program.
+      if (OS === "windows" && !ev.shiftKey) this.unselect();
     } else if (action === "paste") {
       this.paste();
     } else {
