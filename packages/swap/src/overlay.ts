@@ -3,6 +3,12 @@ import type { Reply, SwapOptions } from "./index";
 import { renderMarkdown } from "./render";
 import { strayKey } from "./stray";
 
+/**
+ * The least a reply is shrunk to fit its rows. One that needs more (a tall
+ * picture, say) scrolls instead, at its own size.
+ */
+const MIN_ZOOM = 0.8;
+
 /** One cover: a reply's rendered Markdown, laid over the rows Claude printed it on. */
 export class Block {
   readonly el = document.createElement("div");
@@ -19,6 +25,13 @@ export class Block {
     const copy = button("swap-copy", "Copy");
     const expand = button("swap-expand", "Expand");
     this.el.append(this.body, copy, expand);
+    this.body.addEventListener("scroll", () => this.markEnd(), { passive: true });
+  }
+
+  /** Marks the block `swap-end` while its body is scrolled to the end. */
+  markEnd(): void {
+    const b = this.body;
+    this.el.classList.toggle("swap-end", b.scrollTop + b.clientHeight >= b.scrollHeight - 1);
   }
 
   get height(): number {
@@ -168,9 +181,27 @@ export class Overlay {
     }
   }
 
+  /**
+   * A reply taller than its rows (a second font, a wrap Claude did not
+   * make) shrinks to fit them, down to MIN_ZOOM; past that it scrolls.
+   */
   private measure(block: Block): void {
     const b = block.body;
-    block.el.classList.toggle("swap-over", b.scrollHeight - b.clientHeight > 2);
+    const md = b.firstElementChild as HTMLElement | null;
+    const spill = () => b.scrollHeight - b.clientHeight > 2;
+    if (md) md.style.zoom = "";
+    if (md && spill() && b.clientHeight > 0) {
+      let zoom = 1;
+      // Shrinking narrows the text too, so it may wrap less: look again.
+      for (let i = 0; i < 3 && spill(); i++) {
+        zoom *= b.clientHeight / b.scrollHeight;
+        if (zoom < MIN_ZOOM) break;
+        md.style.zoom = String(zoom);
+      }
+      if (zoom < MIN_ZOOM) md.style.zoom = "";
+    }
+    block.el.classList.toggle("swap-over", spill());
+    block.markEnd();
   }
 
   private click(block: Block, e: MouseEvent): void {

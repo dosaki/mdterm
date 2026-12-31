@@ -56,7 +56,8 @@
   overflow-y: auto;
 }
 
-.swap-over::after {
+/* The fade says there is more below; at the end there is none. */
+.swap-over:not(.swap-end)::after {
   content: "";
   position: absolute;
   left: 0;
@@ -111,6 +112,9 @@
   color: var(--swap-blue);
 }
 .swap-md code {
+  /* A second font in a line would make the line taller than a row: its
+     ascent and descent differ from the text's (most on Windows). */
+  line-height: 0;
   font-family: var(--swap-mono);
   font-size: 0.95em;
   background: var(--swap-tint);
@@ -122,6 +126,8 @@
   border-radius: 4px;
   padding: 0 var(--swap-cell);
   overflow-x: auto;
+  /* Only sideways: a rounding pixel must not give it a vertical scroll bar. */
+  overflow-y: hidden;
 }
 .swap-md pre code {
   background: none;
