@@ -1,3 +1,16 @@
+# 0.5.0
+
+## New
+
+- Each tab has a close button (×), and a middle click on a tab closes it too.
+- On Windows, Ctrl+C copies while text is selected, in the terminal or in a formatted reply, and Ctrl+V pastes, as in Windows Terminal. With nothing selected, Ctrl+C still goes to the program. Ctrl+Shift+C and Ctrl+Shift+V still work.
+
+## Fixed
+
+- On Windows, typing `exit` closes the tab, as on macOS and Linux. Before, the tab stayed open after its shell ended.
+- Formatted replies no longer scroll when they should fit: a line with `code` in it no longer comes out a little taller than a terminal row, and a reply that is still slightly too tall shrinks a little to fit.
+- When a reply does scroll (a tall picture, say), the fade at its bottom goes once you scroll to the end, so the last lines are no longer dimmed.
+
 # 0.4.1
 
 ## Fixed

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
 
 use crate::transcript::{self, Reply, Watch};
@@ -40,14 +40,15 @@ pub enum TabFrame {
 }
 
 type OnFrame = Arc<dyn Fn(TabFrame) + Send + Sync>;
-type Master = Arc<Mutex<Box<dyn MasterPty + Send>>>;
+/// The pty's master; None once it is closed (on Windows, when the program ends).
+type Master = Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>;
 
 /// A running tab. It keeps the pty's master, which the agent loop asks for
 /// the foreground process (`MasterPty::process_group_leader`).
 pub struct Tab {
     pub master: Master,
     input: Input,
-    child: Mutex<Box<dyn Child + Send + Sync>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -69,7 +70,7 @@ impl Input {
         let epoch = Arc::new(AtomicU64::new(0));
         let (left, now) = (pending.clone(), epoch.clone());
         #[cfg(target_os = "macos")]
-        let fd = master.lock().ok().and_then(|m| m.as_raw_fd());
+        let fd = master.lock().ok().and_then(|m| m.as_ref()?.as_raw_fd());
         #[cfg(not(target_os = "macos"))]
         let _ = master;
         std::thread::spawn(move || {
@@ -154,13 +155,27 @@ pub fn spawn(
 ) -> io::Result<Tab> {
     let on_frame: OnFrame = Arc::new(on_frame);
     let pair = native_pty_system().openpty(size(rows, cols)).map_err(io_err)?;
-    let child = pair.slave.spawn_command(cmd).map_err(io_err)?;
+    let mut child = pair.slave.spawn_command(cmd).map_err(io_err)?;
     let shell = child.process_id();
+    let killer = child.clone_killer();
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(io_err)?;
     let writer = pair.master.take_writer().map_err(io_err)?;
-    let master: Master = Arc::new(Mutex::new(pair.master));
+    let master: Master = Arc::new(Mutex::new(Some(pair.master)));
     let input = Input::start(writer, master.clone());
+    {
+        let master = master.clone();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            // A Windows pseudo console outlives its program, and the reader
+            // sees no end until it closes: close it once the program ends.
+            #[cfg(windows)]
+            if let Ok(mut m) = master.lock() {
+                m.take();
+            }
+            let _ = master;
+        });
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let activity = Arc::new(Mutex::new(Activity { last: Instant::now(), fresh: false }));
     {
@@ -186,7 +201,7 @@ pub fn spawn(
         let (master, stop) = (master.clone(), stop.clone());
         std::thread::spawn(move || agent_loop(master, shell, activity, stop, on_frame));
     }
-    Ok(Tab { master, input, child: Mutex::new(child), stop })
+    Ok(Tab { master, input, killer: Mutex::new(killer), stop })
 }
 
 /// The Claude being watched: which process, and its transcript watcher.
@@ -228,7 +243,7 @@ fn agent_loop(master: Master, shell: Option<u32>, activity: Arc<Mutex<Activity>>
         #[cfg(unix)]
         let info = {
             let _ = shell;
-            master.lock().ok().and_then(|m| m.process_group_leader()).and_then(procinfo::proc_info)
+            master.lock().ok().and_then(|m| m.as_ref()?.process_group_leader()).and_then(procinfo::proc_info)
         };
         #[cfg(windows)]
         let info = {
@@ -284,6 +299,7 @@ impl Tab {
     #[cfg(unix)]
     fn interrupt(&self, bytes: &[u8]) -> bool {
         let m = self.master.lock().unwrap();
+        let Some(m) = m.as_ref() else { return false };
         let (Some(fd), Some(pgrp)) = (m.as_raw_fd(), m.process_group_leader()) else { return false };
         let mut t: libc::termios = unsafe { std::mem::zeroed() };
         if unsafe { libc::tcgetattr(fd, &mut t) } != 0 {
@@ -304,13 +320,15 @@ impl Tab {
     }
 
     pub fn resize(&self, rows: u16, cols: u16) {
-        let _ = self.master.lock().unwrap().resize(size(rows, cols));
+        if let Some(m) = self.master.lock().unwrap().as_ref() {
+            let _ = m.resize(size(rows, cols));
+        }
     }
 
     pub fn close(&self) {
         self.stop.store(true, Ordering::Relaxed);
         self.input.cancel();
-        let _ = self.child.lock().unwrap().kill();
+        let _ = self.killer.lock().unwrap().kill();
     }
 }
 
@@ -320,25 +338,41 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    #[cfg(unix)]
     #[test]
     fn spawn_streams_output_and_exit() {
         let (tx, rx) = mpsc::channel();
-        let mut cmd = CommandBuilder::new("/bin/sh");
-        cmd.args(["-c", "printf hello"]);
+        #[cfg(unix)]
+        let cmd = {
+            let mut cmd = CommandBuilder::new("/bin/sh");
+            cmd.args(["-c", "printf hello"]);
+            cmd
+        };
+        #[cfg(windows)]
+        let cmd = {
+            let mut cmd = CommandBuilder::new("cmd.exe");
+            cmd.args(["/c", "echo hello"]);
+            cmd
+        };
         let tab = spawn(cmd, 24, 80, move |f| {
             let _ = tx.send(f);
         })
         .unwrap();
         let mut text = Vec::new();
+        let mut answered = false;
         loop {
-            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            match rx.recv_timeout(Duration::from_secs(10)).expect("no Exit frame") {
                 TabFrame::Output { data } => text.extend(STANDARD.decode(data).unwrap()),
                 TabFrame::Exit => break,
                 _ => {}
             }
+            // A Windows pseudo console asks where the cursor is, and runs
+            // nothing until it is told; xterm answers it in the app.
+            if !answered && text.windows(4).any(|w| w == b"\x1b[6n") {
+                answered = true;
+                tab.write(b"\x1b[1;1R").unwrap();
+            }
         }
-        assert_eq!(String::from_utf8_lossy(&text), "hello");
+        assert!(String::from_utf8_lossy(&text).contains("hello"), "{}", String::from_utf8_lossy(&text));
         tab.close();
     }
 

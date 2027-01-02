@@ -97,6 +97,63 @@ test("the wheel over an overflowing block scrolls the block first", async ({ pag
   expect(await viewportY(page)).toBe(before);
 });
 
+test("inline code keeps each line on a terminal row", async ({ page }) => {
+  await load(page);
+  const rows = await page.evaluate(() => {
+    window.t.render("Some `inline code` and `more code` in a line.\n\n| `a` | b |\n|---|---|\n| `c` | d |");
+    const md = document.body.lastElementChild as HTMLElement;
+    const block = document.createElement("div");
+    block.className = "swap-block";
+    const body = document.createElement("div");
+    body.className = "swap-body";
+    body.append(md);
+    block.append(body);
+    document.querySelector(".swap-layer")!.append(block);
+    const p = md.querySelector("p")!.getBoundingClientRect().height;
+    const tr = [...md.querySelectorAll("tr")].map((r) => r.getBoundingClientRect().height);
+    return { p: p / window.t.rowH(), tr: tr.map((h) => h / window.t.rowH()) };
+  });
+  expect(rows.p).toBeCloseTo(1, 2);
+  // A table row is a row and its border.
+  for (const r of rows.tr) expect(r).toBeLessThan(1.1);
+});
+
+test("a reply a little taller than its rows shrinks to fit them, with no scroll", async ({ page }) => {
+  await load(page);
+  await showReply(page, "a27b6569");
+  const fit = await page.evaluate(() => {
+    const style = document.createElement("style");
+    style.textContent = '.swap-block[data-id^="a27b6569"] .swap-md > p { padding-bottom: 3px; }';
+    document.head.append(style);
+    const block = document.querySelector<HTMLElement>('.swap-block[data-id^="a27b6569"]')!;
+    const body = block.querySelector<HTMLElement>(".swap-body")!;
+    body.dispatchEvent(new Event("load"));
+    return {
+      over: block.classList.contains("swap-over"),
+      spill: body.scrollHeight - body.clientHeight,
+      zoom: parseFloat((body.firstElementChild as HTMLElement).style.zoom || "1"),
+    };
+  });
+  expect(fit.over).toBe(false);
+  expect(fit.spill).toBeLessThanOrEqual(1);
+  expect(fit.zoom).toBeLessThan(1);
+});
+
+test("an overflowing block's fade goes once it is scrolled to its end", async ({ page }) => {
+  await load(page);
+  await showReply(page, "eff47cb4");
+  await page.waitForSelector(".swap-block.swap-over");
+  const ended = () => page.evaluate(() => document.querySelector(".swap-over")!.classList.contains("swap-end"));
+  expect(await ended()).toBe(false);
+  await page.evaluate(() => {
+    const body = document.querySelector<HTMLElement>(".swap-over .swap-body")!;
+    body.scrollTop = body.scrollHeight;
+  });
+  await expect.poll(ended).toBe(true);
+  await page.evaluate(() => (document.querySelector<HTMLElement>(".swap-over .swap-body")!.scrollTop = 0));
+  await expect.poll(ended).toBe(false);
+});
+
 test("expand and Esc", async ({ page }) => {
   await load(page);
   await showReply(page, "eff47cb4");
